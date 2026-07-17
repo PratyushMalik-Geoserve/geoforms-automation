@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "geoforms-automation"
+version = "0.1.0"
+description = "Fetch daily vessel noon data, fill the GeoServe offline forms, generate the encrypted submission code, and email it via Microsoft Graph."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "delta-sharing>=1.0",
+    "pandas>=2.0",
+    "truststore>=0.9",
+    "PyYAML>=6.0",
+    "cryptography>=42.0",
+    "msal>=1.28",
+    "requests>=2.31",
+]
+
+[project.scripts]
+# After `pip install -e .` you get a `geoforms` command.
+# You can always run it without installing:  python -m geoforms ...
+geoforms = "geoforms.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["geoforms*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

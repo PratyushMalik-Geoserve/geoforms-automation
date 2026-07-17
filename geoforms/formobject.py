@@ -1,0 +1,242 @@
+"""Assemble the form object (the dict that gets JSON-encoded and encrypted).
+
+Inputs:
+  * FormSpec  — field names, types, select options, hidden metadata (from HTML)
+  * ReportMapping — field -> data-source bindings (from mappings/*.yaml)
+  * the selected data row (+ reference tables) and the vessel config
+
+Output: a dict keyed by the form field `name`, mirroring what the browser form
+would hand to getEncryptedFormData — metadata + filled scalar fields (selects
+snapped to valid options) + nested table arrays.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from . import transforms as T
+from .config import VesselConfig
+from .datastore import Datastore
+from .formspec import FormSpec
+from .mapping import FieldMapping, ReportMapping
+from .tablebuilders import build_table
+
+# Auto transform by form field type when a mapping gives only a column name.
+_AUTO_TRANSFORM = {
+    "decimal": "decimal",
+    "integer": "integer",
+    "datetime": "iso_datetime",
+    "text": "string",
+    "textarea": "string",
+    "select": "identity",
+    "checkbox": "bool_to_yesno",
+}
+
+# Vessel-identity metadata we assert matches the vessel config.
+_IDENTITY = {"imo": "imo", "vesselName": "vessel_name", "vesselCode": "vessel_code",
+             "clientName": "client_name"}
+
+
+@dataclass
+class BuildResult:
+    form_object: dict[str, Any]
+    filled: int
+    verify_notes: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    unmapped_fields: list[str] = field(default_factory=list)
+    tables_filled: dict[str, int] = field(default_factory=dict)
+
+
+# --------------------------------------------------------------------------- #
+# Select-option snapping
+# --------------------------------------------------------------------------- #
+def snap_to_option(value: Any, options: list[str]) -> Any:
+    """Snap a mapped value to the nearest allowed <option> value."""
+    if value is None or not options:
+        return value
+    sval = str(value).strip()
+    if sval in options:
+        return sval
+
+    try:
+        num = float(sval)
+    except ValueError:
+        num = None
+
+    if num is not None:
+        numbered = []
+        for o in options:
+            if "not applicable" in o.lower():
+                continue
+            m = re.match(r"\s*(-?\d+(?:\.\d+)?)", o)
+            if m:
+                numbered.append((float(m.group(1)), o))
+        if numbered:
+            circular = any(x > 12 for x, _ in numbered)
+
+            def dist(x: float) -> float:
+                if circular:
+                    d = abs((x - num) % 360.0)
+                    return min(d, 360.0 - d)
+                return abs(x - num)
+
+            return min(numbered, key=lambda t: dist(t[0]))[1]
+
+    low = sval.lower()
+    for o in options:                       # substring either direction
+        if low and (low in o.lower() or o.lower() in low):
+            return o
+    for o in options:                       # token match (e.g. 'WNW')
+        if sval.upper() in [t.upper() for t in o.split()]:
+            return o
+    return value
+
+
+# --------------------------------------------------------------------------- #
+# Value resolution
+# --------------------------------------------------------------------------- #
+def _get_source(fm: FieldMapping, row: dict, store: Datastore, ship_id: int) -> Any:
+    """Fetch the raw source value(s) for a field mapping."""
+    src = fm.source
+    if src is None:
+        return None
+
+    def one(col: str):
+        if fm.table:                       # read from a reference table instead
+            return store.ref_row(fm.table, ship_id).get(col)
+        return row.get(col)
+
+    if isinstance(src, (list, tuple)):
+        return [one(c) for c in src]
+    return one(src)
+
+
+def _resolve_value(fm: FieldMapping, ftype: str, row: dict, store: Datastore, ship_id: int) -> Any:
+    if fm.has_const:
+        return fm.const
+    raw = _get_source(fm, row, store, ship_id)
+    tname = fm.transform or _AUTO_TRANSFORM.get(ftype, "identity")
+    val = T.apply_transform(tname, raw, fm.params)
+    if T.is_empty(val) and fm.default is not None:
+        return fm.default
+    return None if T.is_empty(val) else val
+
+
+# --------------------------------------------------------------------------- #
+# Master name
+# --------------------------------------------------------------------------- #
+def _fill_master(form_object: dict, spec: FormSpec, store: Datastore, vessel: VesselConfig) -> None:
+    if "firstname" not in spec.fields and "lastname" not in spec.fields:
+        return
+    first = form_object.get("firstname")
+    last = form_object.get("lastname")
+    if not first and not last and store.has("officers"):
+        for r in store.rows("officers"):
+            if str(r.get("Rank", "")).lower() in ("master", "captain"):
+                first, last = r.get("FirstName"), r.get("LastName")
+                break
+    if not first and not last:
+        first, last = vessel.master_first, vessel.master_last
+    if first:
+        form_object["firstname"] = first
+    if last:
+        form_object["lastname"] = last
+
+
+# --------------------------------------------------------------------------- #
+# Tables
+# --------------------------------------------------------------------------- #
+def _when_ok(cfg: dict, row: dict) -> bool:
+    when = cfg.get("when")
+    if not when:
+        return True
+    col = when.get("column")
+    actual = str(row.get(col, "")).strip()
+    if "equals" in when:
+        return actual == str(when["equals"])
+    if "in" in when:
+        return actual in [str(x) for x in when["in"]]
+    return True
+
+
+# --------------------------------------------------------------------------- #
+# Build
+# --------------------------------------------------------------------------- #
+def build_form_object(
+    spec: FormSpec,
+    mapping: ReportMapping,
+    row: dict,
+    store: Datastore,
+    vessel: VesselConfig,
+) -> BuildResult:
+    fo: dict[str, Any] = {}
+    verify_notes: list[str] = []
+    warnings: list[str] = []
+
+    # 1. metadata straight from the form HTML.
+    fo.update(spec.metadata)
+    # assert vessel identity matches config
+    for meta_key, cfg_attr in _IDENTITY.items():
+        cfg_val = str(getattr(vessel, cfg_attr, "") or "")
+        html_val = str(spec.metadata.get(meta_key, "") or "")
+        if cfg_val and html_val and cfg_val != html_val:
+            warnings.append(
+                f"metadata {meta_key}='{html_val}' (HTML) != '{cfg_val}' (vessel config)"
+            )
+
+    # 2. scalar fields.
+    filled = 0
+    for name, fm in mapping.fields.items():
+        fspec = spec.fields.get(name)
+        ftype = fspec.type if fspec else "text"
+        try:
+            val = _resolve_value(fm, ftype, row, store, vessel.ship_id)
+        except Exception as e:  # a bad transform shouldn't kill the whole run
+            warnings.append(f"field '{name}': {e}")
+            continue
+        if val is None:
+            continue
+        if fspec and fspec.is_select:
+            snapped = snap_to_option(val, fspec.options)
+            if snapped != val and str(snapped) not in fspec.options:
+                warnings.append(f"select '{name}': '{val}' did not match any option")
+            val = snapped
+        fo[name] = val
+        filled += 1
+        if fm.verify:
+            verify_notes.append(f"{name} = {val!r}  ({fm.note or 'verify binding'})")
+
+    # 3. master's name.
+    _fill_master(fo, spec, store, vessel)
+
+    # 4. tables.
+    tables_filled: dict[str, int] = {}
+    for tname, cfg in mapping.tables.items():
+        if tname not in spec.fields:
+            continue
+        if not _when_ok(cfg, row):
+            continue
+        builder = cfg.get("builder", "manual")
+        params = {k: v for k, v in cfg.items() if k not in ("builder", "when")}
+        try:
+            rows = build_table(builder, row, params)
+        except Exception as e:
+            warnings.append(f"table '{tname}': {e}")
+            continue
+        if rows:
+            fo[tname] = rows
+            tables_filled[tname] = len(rows)
+
+    # 5. which form fields ended up with no value (informational).
+    unmapped = [n for n, f in spec.fields.items()
+                if not f.is_table and n not in fo and n not in _AUTO_TRANSFORM.get("_skip", [])]
+
+    return BuildResult(
+        form_object=fo,
+        filled=filled,
+        verify_notes=verify_notes,
+        warnings=warnings,
+        unmapped_fields=unmapped,
+        tables_filled=tables_filled,
+    )

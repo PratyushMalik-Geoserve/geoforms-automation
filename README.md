@@ -1,0 +1,179 @@
+# GeoForms Noon-Report Automation
+
+Fetch a vessel's daily noon data from Databricks (Delta Sharing), map it onto
+the GeoServe offline form fields, generate the encrypted submission **code**
+exactly as the form's own JavaScript would, and e-mail it to the GeoServe intake
+address via Microsoft Graph — where an existing automated process ingests it.
+
+Built to run **manually per day now** and be flipped to **fully unattended**
+(Windows Task Scheduler) later, for **any number of vessels**.
+
+```
+  Databricks                                                     Microsoft Graph
+  Delta Sharing        this repository                          (app-only send)
+ ┌───────────┐   fetch  ┌──────────────────────────────────────┐   send   ┌──────────────────┐
+ │ silver_slog│ ───────▶ │ CSV → mapping → form object → AES code │ ───────▶ │ forms@geoserves… │
+ │  *_extract │          │      → e-mail (subject/body/.eml)      │          │  (auto-ingested) │
+ └───────────┘          └──────────────────────────────────────┘          └──────────────────┘
+```
+
+## How the "code" is generated (and why this is safe)
+
+The GeoServe form is an **offline** form: clicking *Submit* builds a form object,
+encrypts it, and shows it for e-mailing. From the form's own JavaScript
+(`PreviewControl.getEncryptedFormData`):
+
+```js
+CryptoJS.AES.encrypt(
+   JSON.stringify(formObject),
+   "secret9320052021",                    // key (16 bytes → AES-128), iv == key
+   {mode: CBC, padding: Pkcs7}
+).toString()                              // base64 of the raw ciphertext
+```
+
+This project reproduces that in Python (`geoforms/codegen.py`) and a
+**known-answer test** (`tests/test_codegen.py`) locks the output to be
+**byte-for-byte identical** to the form's CryptoJS. So the pipeline needs no
+browser — it builds the same code directly, which is fast, deterministic, and
+easy to schedule. The key is a shared obfuscation constant embedded in the
+client HTML, not a data-protection secret.
+
+> **Verify against the real form any time:** submit the form by hand, copy the
+> code, and run `python tools/decode_code.py "<code>"` to see the exact JSON —
+> then diff it against the pipeline's `output/<vessel>/<report>_<date>.json`.
+
+## Repository layout
+
+```
+config/
+  settings.example.yaml       global settings (fetch window, selection, email)
+  vessels/eagle_passos.yaml    one file per vessel (ShipId, IMO, form path, …)
+credentials/                   secrets (gitignored) + setup guide
+forms/<vessel>/*.html          each vessel's offline form HTML
+mappings/                      ← THE customizable field mapping (YAML, no code)
+  _common.yaml  noon_report.yaml  arrival_notice.yaml  departure_notice.yaml  bunker_report.yaml
+geoforms/                      the Python package
+  config  fetch  datastore  selection  formspec  mapping  transforms
+  tablebuilders  formobject  codegen  emailbody  graph_mailer  pipeline  cli
+scripts/run_daily.ps1          manual daily driver (Task Scheduler ready)
+scripts/register_task.ps1      one-shot Scheduled-Task registration
+tools/decode_code.py           decrypt any code back to JSON (verification)
+tests/                         pytest suite (incl. CryptoJS parity + integration)
+data/    output/               runtime CSVs / generated .eml+code+json (gitignored)
+```
+
+## Quick start
+
+```powershell
+# 1. Clone, then set up the environment (creates .venv, installs deps, copies templates)
+powershell -ExecutionPolicy Bypass -File .\setup.ps1
+#    (or, to reuse your existing conda "misc" env:)
+#    conda activate misc ; pip install -r requirements.txt
+
+# 2. Fill in secrets
+#    - .env                                   Graph creds + DRY_RUN
+#    - credentials\delta_sharing_profile.json Databricks token   (see credentials\README.md)
+
+# 3. First run — a DRY RUN (builds everything, writes a .eml, sends nothing)
+python -m geoforms run --vessel eagle_passos --report noon --date 2026-07-13 --dry-run
+#    Inspect output\eagle_passos\noon_2026-07-13.eml (+ .code.txt, .json)
+
+# 4. When happy, send for real (needs Graph configured, DRY_RUN=false or --send)
+python -m geoforms run --vessel eagle_passos --report noon --send
+```
+
+## Usage
+
+```powershell
+python -m geoforms list                                   # vessels & reports
+python -m geoforms fetch --vessel eagle_passos            # download today's window
+python -m geoforms run --vessel eagle_passos --report noon --fetch --dry-run
+python -m geoforms run --vessel all --report all --send   # every vessel & report, live
+python -m geoforms decode output\eagle_passos\noon_2026-07-13.code.txt
+```
+
+`run` flags: `--vessel <key|all>`, `--report <noon|arrival|departure|bunker|all>`,
+`--date <YYYY-MM-DD|today|yesterday>`, `--fetch` (pull fresh data first),
+`--fresh` (ignore cached CSVs), `--dry-run` / `--send`.
+
+Dry run vs. send is controlled by (in order) `--dry-run`/`--send` → `DRY_RUN` in
+`.env` → `runtime.dry_run` in settings. **Default is dry run** — nothing is sent
+until you opt in.
+
+## The daily selection logic
+
+For a target date (default: *yesterday*), the pipeline picks **one** source row:
+the `logabstractentries` entry for this ShipId whose `EventType` matches the
+report (`NoonSea`/`NoonPort`/… for noon) and whose **local date** equals the
+target. Ties prefer a `Complete` status and the latest entry. All configurable in
+`config/settings.yaml` (`selection:`) and the mapping's `event_types`.
+
+The fetch pulls a small **trailing window** (`fetch.lookback_days`, default 3) so
+a late-arriving or edited report for the target day is still captured.
+
+## Customizing the mapping
+
+The mapping is intentionally **data, not code** — see
+[`mappings/README.md`](mappings/README.md). Each form field is bound to a CSV
+column (+ optional transform) in a commented YAML file. Best-guess bindings carry
+`verify: true`; every run prints a **VERIFY** list of them, and the decode tool
+lets you confirm against a real submission. Nothing about adding/adjusting a
+binding requires touching Python.
+
+## Adding a vessel
+
+1. Copy `config/vessels/eagle_passos.yaml` → `config/vessels/<key>.yaml`; set
+   `key`, `ship_id`, `imo`, `vessel_name`, `vessel_code`, `client_name`.
+2. Drop that vessel's form HTML at `forms/<key>/...` and point `form_html` at it.
+3. `python -m geoforms run --vessel <key> --report noon --fetch --dry-run`.
+
+The form-specific metadata (refId, version, select options, recipient) is read
+straight from that vessel's HTML, so different form versions per vessel just work.
+
+## E-mail (Microsoft Graph, app-only)
+
+Unattended sending uses an Azure AD app registration with the **application**
+`Mail.Send` permission. Full setup (incl. scoping to a single sender mailbox) is
+in [`credentials/README.md`](credentials/README.md). Config lives in `.env`
+(`AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` or a certificate,
+`GRAPH_SENDER`). The recipient defaults to the address embedded in the form
+(`forms@geoserves.com`); set `RECIPIENT_OVERRIDE` in `.env` to send to yourself
+while testing.
+
+## Automating (later)
+
+When manual runs look right, register the scheduled task:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\register_task.ps1 -Time 13:30        # dry run
+powershell -ExecutionPolicy Bypass -File scripts\register_task.ps1 -Time 13:30 -Send  # live
+```
+
+> The data fetch needs the corporate network / proxy (the code routes TLS through
+> the OS trust store via `truststore`, as the original downloader did). Run the
+> schedule on an on-prem/VPN Windows host, not a public CI runner.
+
+## Development
+
+```powershell
+pip install -r requirements.txt -r requirements-dev.txt
+pytest -q
+```
+
+`tests/test_codegen.py` is the guardrail: if a change ever makes the generated
+code diverge from the form's CryptoJS, it fails.
+
+## Status
+
+- ✅ Fetch, selection, mapping engine, transforms, form-object build, AES code
+  generation (CryptoJS-verified), e-mail body/.eml, Graph sender, CLI, multi-vessel,
+  dry-run/live, tests — all working end-to-end on the sample data.
+- ⚠️ Mapping bindings flagged `verify: true` are best-guesses (units / exact
+  column) from a single sample extract. Confirm them against one real manual
+  submission per report (decode tool) before going live. Fields the crew type by
+  hand and that were empty in the sample (many TECHNICAL/WEATHER gauges) are left
+  unmapped on purpose — wire them up if your extract carries them.
+- 🔜 Some nested tables (upcoming ports, berthing, fuel changeover, BDN bunker
+  lines) are `builder: manual` placeholders; the bunker-ROB-by-fuel table is
+  implemented as a starter.
+```

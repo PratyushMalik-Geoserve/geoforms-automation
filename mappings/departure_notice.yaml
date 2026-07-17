@@ -1,0 +1,45 @@
+# ============================================================================
+#  Departure Notice  ->  DepartureNoticeForm
+#  Event-driven. Fed by Departure / BeginOfSeaPassage rows of
+#  silver_slog_logabstractentries. reporttime here = "Start of Sea Passage".
+# ============================================================================
+meta:
+  report: departure
+  form_id: DepartureNoticeForm
+  source_table: logabstractentries
+  event_types: [Departure, BeginOfSeaPassage]
+
+include: _common
+
+fields:
+  reporttime:
+    source: [LocalTime, UniversalTimeCoordinated]
+    transform: iso_datetime_from_local_utc
+    note: "Start of Sea Passage timestamp."
+  refugeportcall: {const: "No"}
+  stsoperation: {const: "No"}
+
+  # Departure-specific fields (not in _common):
+  cargoonboard:
+    source: TotalCargoWeight
+    transform: kg_to_mt
+    verify: true
+    note: "Total cargo onboard (MT in air). Confirm TotalCargoWeight units."
+  sbeengineatberth:
+    source: [StandByEngineLocal, StandByEngineUTC]
+    transform: iso_datetime_from_local_utc
+    verify: true
+    note: "SBE (stand-by engine) at berth. Empty in sample."
+
+tables:
+  inportbunkerrobdetails:
+    builder: bunker_rob
+    rob_unit: kg
+    fuels:
+      - {fuelType: "VLSFO", rob: TotalHfoRob, me: MeVlsHfoConsumptionMass, ae: AeVlsHfoConsumptionMass, boiler: BoilerVslHfoConsumptionMass}
+      - {fuelType: "ULSMGO", rob: TotalMdoMgoRob, me: MeVlsMdoMgoConsumptionMass, ae: AeVlsMdoMgoConsumptionMass}
+  upcomingPorts: {builder: manual}
+  expectedrobandintake: {builder: manual}
+  berthingdetails: {builder: manual}
+  fuelchangeoverrob: {builder: manual}
+  inporteventrobdetails: {builder: manual}

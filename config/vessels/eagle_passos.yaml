@@ -1,0 +1,38 @@
+# ============================================================================
+#  Vessel: EAGLE PASSOS
+#  One file per vessel. Copy this to add another vessel, then change the values
+#  and drop that vessel's form HTML under forms/<key>/.
+# ============================================================================
+
+key: eagle_passos          # must match the filename and the forms/<key>/ folder
+ship_id: 121               # the Delta Sharing ShipId filter for this vessel
+imo: "9858589"
+vessel_name: EAGLE PASSOS
+vessel_code: EAPA
+client_name: Geoserve      # drives which recipient the form targets
+is_barge: false
+
+# Path to this vessel's offline form HTML (relative to repo root).
+# The pipeline reads the form-specific metadata (refId, principalId, clientIds,
+# formIdentifier, version, select options, recipient email) straight from here,
+# so you do NOT need to copy those into this file — just keep the HTML current.
+form_html: "forms/eagle_passos/GeoPerform-EAGLE PASSOS.html"
+
+# Optional: per-vessel Delta Sharing profile. If omitted, the pipeline uses
+# DELTA_SHARING_PROFILE from .env.
+delta_sharing_profile: "credentials/delta_sharing_profile.json"
+
+# Master's name. The officers extract is frequently empty, so this fallback is
+# used when no active Master is found in the data. Update on crew change, or
+# leave blank to send the field empty.
+master:
+  first_name: ""
+  last_name: ""
+
+# Report types enabled for this vessel (must exist as mappings/<report>.yaml
+# and as a <...>Form in the HTML).
+reports:
+  noon: NoonReportForm
+  arrival: ArrivalNoticeForm
+  departure: DepartureNoticeForm
+  bunker: BunkerReportForm

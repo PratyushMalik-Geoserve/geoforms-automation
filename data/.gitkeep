@@ -1,0 +1,2 @@
+# Fetched CSV extracts land here at runtime, under data/<vessel>/.
+# This whole folder is gitignored (regenerable from the source).

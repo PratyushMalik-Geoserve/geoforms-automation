@@ -1,0 +1,55 @@
+from geoforms import transforms as t
+
+
+def test_latlon_dms():
+    assert t.decimal_deg_to_lat(-0.40924773) == "00 24' 33\" S"
+    assert t.decimal_deg_to_lon(-0.7655276) == "000 45' 56\" W"
+    assert t.decimal_deg_to_lat(1.5) == "01 30' 00\" N"
+    assert t.decimal_deg_to_lon(100.25) == "100 15' 00\" E"
+
+
+def test_unit_conversions():
+    assert t.meters_to_nm(1852) == "1.00"
+    assert t.meters_to_nm(166680) == "90.00"
+    assert t.seconds_to_hours(3600) == "1.00"
+    assert t.seconds_to_hours(31320) == "8.70"
+    assert t.kg_to_mt(1000) == "1.00"
+    assert t.kg_to_mt(1721203) == "1721.20"
+
+
+def test_directions_and_numbers():
+    # 4.920083 rad -> ~281.9 deg
+    assert float(t.radians_to_degrees(4.920083)) == 281.9
+    assert t.scale(0.24839859, factor=100, precision=2) == "24.84"
+    assert t.extract_int("02762CPZ-2") == "2762"
+    assert t.to_int(52.4) == "52"
+
+
+def test_sum_and_maps():
+    assert t.sum_values([1.0, 2.0, None, 0.0]) == "3.00"
+    assert t.sum_values([None, None]) is None
+    assert t.map_values("Sea", values={"Sea": "At Sea", "Port": "In Port"}) == "At Sea"
+    assert t.map_values("port", values={"Port": "In Port"}) == "In Port"  # case-insensitive
+    assert t.bool_to_yesno("True") == "Yes"
+    assert t.bool_to_yesno("false") == "No"
+
+
+def test_datetime_local_offset():
+    # local noon 12:00, utc 15:00 -> offset -03:00
+    out = t.iso_datetime_from_local_utc(
+        ["2026-07-13 12:00:00+00:00", "2026-07-13 15:00:00+00:00"]
+    )
+    assert out == "2026-07-13T12:00:00-03:00"
+    # positive offset
+    out2 = t.iso_datetime_from_local_utc(
+        ["2026-07-13 17:30:00+00:00", "2026-07-13 12:00:00+00:00"]
+    )
+    assert out2 == "2026-07-13T17:30:00+05:30"
+
+
+def test_null_safety():
+    for fn in (t.kg_to_mt, t.meters_to_nm, t.decimal_deg_to_lat, t.to_decimal,
+               t.radians_to_degrees, t.extract_int, t.bool_to_yesno):
+        assert fn("") is None
+        assert fn(None) is None
+        assert fn("nan") is None

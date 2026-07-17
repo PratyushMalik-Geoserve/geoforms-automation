@@ -1,0 +1,45 @@
+# ---- Secrets & credentials (NEVER commit) ----
+.env
+.env.*
+!.env.example
+credentials/*.json
+credentials/*.pem
+credentials/*.pfx
+!credentials/*.example.json
+*_profile.json
+cred_*.json
+
+# ---- Fetched data & generated output (keep the folders, ignore contents) ----
+data/*
+output/*
+!data/.gitkeep
+!output/.gitkeep
+*.eml
+*_extract.csv
+
+# ---- Vessel form HTML ----
+# Committed by default: the pipeline needs it and it isn't secret (though large,
+# ~11 MB each, and changes rarely). If your org would rather distribute the
+# forms out-of-band, uncomment the next line to keep them out of git.
+# forms/**/*.html
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ---- OS / editor ----
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+*.log

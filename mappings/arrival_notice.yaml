@@ -1,0 +1,38 @@
+# ============================================================================
+#  Arrival Notice  ->  ArrivalNoticeForm
+#  Event-driven (not daily). Fed by Arrival / EndOfSeaPassage rows of
+#  silver_slog_logabstractentries. reporttime here = "End of Sea Passage".
+# ============================================================================
+meta:
+  report: arrival
+  form_id: ArrivalNoticeForm
+  source_table: logabstractentries
+  event_types: [Arrival, EndOfSeaPassage]
+
+include: _common
+
+fields:
+  reporttime:
+    source: [LocalTime, UniversalTimeCoordinated]
+    transform: iso_datetime_from_local_utc
+    note: "End of Sea Passage timestamp."
+  refugeportcall: {const: "No"}
+  stsoperation: {const: "No"}
+
+  # Arrival-specific fields (not in _common):
+  milesinseca:
+    source: DistanceOverGround
+    transform: meters_to_nm
+    verify: true
+    note: "Placeholder: distance within a SECA/ECA. Bind to the real ECA-miles column if available."
+  # watertype: {source: ..., note: "Sea/Fresh/Brackish — usually crew-entered."}
+
+tables:
+  atseabunkerrobdetails:
+    builder: bunker_rob
+    rob_unit: kg
+    fuels:
+      - {fuelType: "VLSFO", rob: TotalHfoRob, me: MeVlsHfoConsumptionMass, ae: AeVlsHfoConsumptionMass, boiler: BoilerVslHfoConsumptionMass}
+      - {fuelType: "ULSMGO", rob: TotalMdoMgoRob, me: MeVlsMdoMgoConsumptionMass, ae: AeVlsMdoMgoConsumptionMass}
+  fuelchangeoverrob: {builder: manual}
+  atseaeventrobdetails: {builder: manual}

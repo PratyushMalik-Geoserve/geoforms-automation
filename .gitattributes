@@ -1,0 +1,8 @@
+# Normalize line endings so the repo is consistent across Windows/macOS/Linux.
+* text=auto eol=lf
+
+# Windows-native scripts stay CRLF.
+*.ps1 text eol=crlf
+
+# Large vessel form HTML: treat as text but don't diff (keeps `git log`/PRs sane).
+*.html text eol=lf -diff

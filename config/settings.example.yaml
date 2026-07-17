@@ -1,0 +1,64 @@
+# ============================================================================
+#  Global settings.  Copy to config/settings.yaml (setup.ps1 does this).
+#  Per-vessel files in config/vessels/*.yaml can override some of these.
+#  Anything SECRET (tokens, client secrets) belongs in .env, not here.
+# ============================================================================
+
+paths:
+  data_dir: data           # where fetched CSVs are written (per vessel)
+  output_dir: output       # where .eml / code / json artifacts are written
+  forms_dir: forms         # where vessel HTML forms live
+  mappings_dir: mappings   # the customizable field-mapping files
+
+# ---- Data fetch (Databricks Delta Sharing) --------------------------------
+fetch:
+  # The source is an INCREMENTAL extract keyed on an audit timestamp.
+  # Each run pulls a small trailing window so a late-arriving/edited noon
+  # report for the target day is still captured. 3 days is a safe overlap.
+  lookback_days: 3
+  ship_id_column: ShipId
+  max_concurrent_downloads: 1     # raise carefully; big tables = RAM
+  # Per-table incremental date column: "col" (date) or [col, timestamp].
+  # Mirrors the original DataDownloaderParallelFiltered.py.
+  date_columns:
+    silver_slog_voyages: [LastChangedOn, timestamp]
+    silver_slog_fuels: [LastChangedOn, timestamp]
+    silver_slog_officers: [LastChangedOn, timestamp]
+    silver_slog_configurations: [LastChangedOn, timestamp]
+    silver_slog_eventreports: [LastChangedOn, timestamp]
+    silver_slog_billofladings: [LastChangedOn, timestamp]
+    silver_slog_logabstractentries: [UniversalTimeCoordinated, timestamp]
+  # Reference tables pulled in full (no date filter).
+  full_export_tables:
+    - silver_slog_ships
+    - silver_slog_managementdata
+    - silver_slog_operatingmaterials
+  # Any other table -> skip.
+  export_unmapped_in_full: false
+
+# ---- Which report entry to pick for a given day ---------------------------
+selection:
+  # If no --date is given, report for this local day.
+  default_date: yesterday        # "yesterday" | "today"
+  # The report timestamp is matched on the entry's LocalTime date.
+  time_column_local: LocalTime
+  time_column_utc: UniversalTimeCoordinated
+  # If more than one candidate exists for a day, prefer the LAST (latest) one.
+  prefer: latest                 # "latest" | "earliest"
+
+# ---- Email ----------------------------------------------------------------
+email:
+  # The recipient (forms@geoserves.com) is read from the form HTML by default.
+  # Set false to force RECIPIENT_OVERRIDE from .env (useful for testing).
+  trust_form_recipient: true
+  subject_prefix: "Geoserve Forms"
+  # Send the human-readable body + encrypted block as HTML (matches the form's
+  # own .eml output). Plain text also works for the ingestion parser.
+  body_format: html              # "html" | "text"
+
+# ---- Runtime --------------------------------------------------------------
+runtime:
+  # Overridden by DRY_RUN in .env / --dry-run / --send on the CLI.
+  dry_run: true
+  # Also write the decrypted form object JSON next to each code (for review).
+  write_debug_json: true

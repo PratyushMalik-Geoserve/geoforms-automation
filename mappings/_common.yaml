@@ -1,0 +1,181 @@
+# ============================================================================
+#  _common.yaml — field mappings SHARED by the Noon / Arrival / Departure forms.
+#  These three forms are ~80% identical, so the shared bindings live here and
+#  each report file `include: _common` then adds/overrides its own specifics.
+#
+#  HOW TO READ AN ENTRY
+#  --------------------
+#    formfield: ColumnName                      # shorthand (auto transform)
+#    formfield: {source: Col, transform: name, precision: 2, note: "..."}
+#    formfield: {const: "No"}                   # fixed value, no data lookup
+#    formfield: {source: [ColA, ColB], transform: sum}   # multi-column
+#
+#  `source` columns come from the selected logabstractentries row unless the
+#  entry sets `table:` (e.g. table: ships).
+#
+#  `verify: true`  -> the binding is a best-guess (unit or exact column unsure).
+#  Confirm it against a REAL manual submission with tools/decode_code.py, then
+#  drop the flag. Lines that are commented out list candidate columns for
+#  fields that the crew usually type by hand and that were empty in the sample
+#  extract — wire them up if your extract carries them.
+#
+#  Units in the extract: distance=metres, duration=seconds, fuel/ROB=kg,
+#  displacement=kg, fresh water=MT, lat/long=decimal°, directions=radians.
+# ============================================================================
+
+fields:
+
+  # ---- VOYAGE (shared subset) --------------------------------------------
+  voyagenumber:
+    source: VoyageName
+    transform: extract_int
+    verify: true
+    note: "'02762CPZ-2' -> 2762. Confirm the charterer's voyage-number convention."
+  latitude: {source: Latitude, transform: decimal_deg_to_lat}
+  longitude: {source: Longitude, transform: decimal_deg_to_lon}
+  vesselcondition:
+    source: VoyageStage
+    transform: map_values
+    values: {laden: Laden, Laden: Laden, ballast: Ballast, Ballast: Ballast}
+    verify: true
+  withiniceedge: {source: IsInIceConditions, transform: bool_to_yesno}
+  mainremarks: {source: Remarks}
+  port:
+    source: PortName
+    verify: true
+    note: "Autocomplete port field; PortName is the human name. May need PortUnlocode."
+
+  # ---- DISTANCE AND VESSEL -----------------------------------------------
+  observeddistancesincelastreport:
+    source: DistanceOverGround
+    transform: meters_to_nm
+    note: "metres -> nm (166680 m = 90.0 nm)."
+  enginedistance:
+    source: DistanceThroughWater
+    transform: meters_to_nm
+    verify: true
+  distbyspeedlognm:
+    source: DistanceThroughWater
+    transform: meters_to_nm
+    verify: true
+    note: "Speed-log distance. Same as through-water unless a log column exists."
+  slip:
+    source: ApparentSlip
+    transform: scale
+    factor: 100
+    precision: 2
+    verify: true
+    note: "0.248 -> 24.8%? Confirm whether ApparentSlip is a fraction or already %."
+  mainenginehrs:
+    source: SteamingTime
+    transform: seconds_to_hours
+    verify: true
+    note: "No explicit ME-running-hours column in the extract; using steaming time."
+  steaminghours:
+    source: SteamingTime
+    transform: seconds_to_hours
+    note: "seconds -> hours (form defines this as ME hrs minus event hrs)."
+  reportedspeed:
+    source: AverageSpeedSinceLastReport
+    transform: round
+    precision: 2
+  averagerpm:
+    source: MeAverageRotationalSpeed
+    transform: scale
+    factor: 60
+    precision: 1
+    verify: true
+    note: "rev/s -> rev/min? Confirm the unit of MeAverageRotationalSpeed."
+  mainenginekwhrs:
+    source: MeWork
+    transform: divide
+    by: 3600000
+    precision: 1
+    verify: true
+    note: "Joules -> kWh (/3.6e6). Confirm MeWork units."
+  averagekw:
+    source: MePower
+    transform: divide
+    by: 1000
+    precision: 1
+    verify: true
+    note: "Watts -> kW. Confirm MePower units."
+  # meoutput (ME Output %): no clean source in the extract. MeLoad reads like
+  # 'ME1 : 32%' (engine id + load), so extract_int would wrongly yield 1. Left
+  # unmapped — bind to a real ME-output column if your extract has one.
+  heading:
+    source: GeneralCourse
+    transform: radians_to_degrees
+    precision: 0
+    verify: true
+    note: "radians -> degrees. Confirm GeneralCourse is a heading in radians."
+  auxboilerhours:
+    source: BoilerRunningHours
+    transform: seconds_to_hours
+    verify: true
+  fwddraft: {source: DraftFore, transform: round, precision: 2}
+  aftdraft: {source: DraftAft, transform: round, precision: 2}
+  meandraft: {source: MeanDraft, transform: round, precision: 2}
+  displacement: {source: Displacement, transform: kg_to_mt, note: "kg -> MT."}
+  dwt:
+    source: Deadweight
+    transform: kg_to_mt
+    verify: true
+    note: "Empty in sample; DWT is usually a vessel constant."
+
+  # ---- TECHNICAL PARAMETERS (lube oils / sludge available in the extract) --
+  robhightbncylinderoilltr: {source: MeCylinderOilHSRob, verify: true}
+  roblowtbncylinderoilltr:  {source: MeCylinderOilLSRob, verify: true}
+  robmecrankcaseluboil:     {source: MeCirculatingOilRob, verify: true}
+  robaeluboilltr:           {source: AeCirculatingOilRob, verify: true}
+  totalsludgetankrobcubm:   {source: SludgeRob, verify: true, note: "kg? m3? Confirm unit."}
+  # The following are engine-room gauge readings, typically crew-entered and
+  # absent from the silver extract. Uncomment + bind if your extract has them:
+  # metorque: MeTorque
+  # metchrgrrpm: MeTurbochargerRpm
+  # meaircoolerairtempindegc: ...
+  # fueltempatflowmeter: ...
+  # sterntubelublosttosealtr: SterntubeLubricationOilRob
+
+  # ---- WEATHER ------------------------------------------------------------
+  mainwindforce:
+    source: WindForce
+    transform: round
+    precision: 0
+    verify: true
+    note: "Select is Beaufort 00..12. If WindForce is m/s or knots, convert first."
+  winddirection:
+    source: WindDirection
+    transform: radians_to_degrees
+    note: "radians -> degrees; snapped to the nearest 22.5° compass option."
+  seaheight:
+    source: WaveHeight
+    transform: round
+    precision: 1
+    verify: true
+    note: "Mapping WaveHeight to Sea Height. Confirm sea vs. swell vs. wave."
+  # Not in the sample extract (crew-entered): airtemp, seatemp, barpressure,
+  # swell, swellheight, swelldirection, mainseastate, seadirection.
+  # seatemp: SeaWaterTemperature   # present in schema, empty in sample
+
+  # ---- SLOPS AND FRESH WATER ---------------------------------------------
+  freshwaterrob: {source: FreshWaterRob, transform: round, precision: 2, note: "already MT."}
+  dailyfwproduction: {source: FreshWaterProduced, transform: round, precision: 2}
+  freshwaterreceived: {source: FreshWaterBunkered, transform: round, precision: 2, verify: true}
+  freshwaterconsumed:
+    source:
+      - FreshWaterConsumptionDrinking
+      - FreshWaterConsumptionTechnical
+      - FreshWaterConsumptionWashing
+      - FreshWaterConsumptionMiscellaneous
+    transform: sum
+    precision: 2
+    note: "Sum of the fresh-water consumption categories."
+  slopsrob: {source: SlopRob, transform: round, precision: 2, verify: true}
+
+  # ---- MASTER'S NAME ------------------------------------------------------
+  # Filled from the officers extract (Rank == Master) when present, else from
+  # the vessel config `master:` block. Handled specially by the builder, so no
+  # source binding is needed here — but you may hard-pin via {const: "..."}.
+  # firstname: {const: ""}
+  # lastname:  {const: ""}

@@ -1,0 +1,5 @@
+# Generated artifacts land here at runtime, under output/<vessel>/:
+#   - <report>_<date>.eml       (email draft, dry-run mode)
+#   - <report>_<date>.code.txt  (the raw encrypted code)
+#   - <report>_<date>.json      (the decrypted form object, for inspection)
+# This whole folder is gitignored.

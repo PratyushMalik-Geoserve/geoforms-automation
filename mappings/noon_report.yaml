@@ -1,0 +1,59 @@
+# ============================================================================
+#  Noon Report  ->  NoonReportForm
+#  The daily report. Fed by the Noon* rows of silver_slog_logabstractentries.
+# ============================================================================
+meta:
+  report: noon
+  form_id: NoonReportForm
+  source_table: logabstractentries
+  # Rows that qualify as a Noon Report (used by the selection step).
+  event_types: [NoonSea, NoonPort, NoonRiver, NoonStoppage]
+
+include: _common
+
+fields:
+  # Location drives which conditional sections the form shows.
+  location:
+    source: SystemCondition
+    transform: map_values
+    values: {Sea: "At Sea", Port: "In Port", River: "At Sea", Anchor: "In Port"}
+    default: "At Sea"
+    verify: true
+    note: "From SystemCondition (Sea/Port). River/Anchor mapped heuristically."
+  reporttime:
+    source: [LocalTime, UniversalTimeCoordinated]
+    transform: iso_datetime_from_local_utc
+    note: "Local wall-clock + offset derived from (LocalTime - UTC)."
+
+  # Sensible defaults for the mandatory Yes/No selects (override if your data
+  # carries them):
+  refugeportcall: {const: "No"}
+  stsoperation: {const: "No"}
+
+tables:
+  # Bunker ROB by fuel grade. Two form tables — one for At Sea, one for In Port
+  # — gated on the report location so only the relevant one is populated.
+  # VERIFY the fuel grades and the consumption columns against your vessel's
+  # actual fuel configuration (operatingmaterials / fuels extracts).
+  atseabunkerrobdetails:
+    builder: bunker_rob
+    when: {column: SystemCondition, equals: Sea}
+    rob_unit: kg
+    fuels:
+      - {fuelType: "VLSFO", rob: TotalHfoRob, me: MeVlsHfoConsumptionMass, ae: AeVlsHfoConsumptionMass, boiler: BoilerVslHfoConsumptionMass}
+      - {fuelType: "ULSMGO", rob: TotalMdoMgoRob, me: MeVlsMdoMgoConsumptionMass, ae: AeVlsMdoMgoConsumptionMass}
+  inportbunkerrobdetails:
+    builder: bunker_rob
+    when: {column: SystemCondition, equals: Port}
+    rob_unit: kg
+    fuels:
+      - {fuelType: "VLSFO", rob: TotalHfoRob, me: MeVlsHfoConsumptionMass, ae: AeVlsHfoConsumptionMass, boiler: BoilerVslHfoConsumptionMass}
+      - {fuelType: "ULSMGO", rob: TotalMdoMgoRob, me: MeVlsMdoMgoConsumptionMass, ae: AeVlsMdoMgoConsumptionMass}
+
+  # Not mapped yet (entered by hand or need voyage/next-port data). They emit
+  # nothing until you wire them up:
+  upcomingPorts: {builder: manual}
+  expectedrobandintake: {builder: manual}
+  fuelchangeoverrob: {builder: manual}
+  atseaeventrobdetails: {builder: manual}
+  inporteventrobdetails: {builder: manual}

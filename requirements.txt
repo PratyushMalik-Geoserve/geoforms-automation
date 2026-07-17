@@ -1,0 +1,18 @@
+# GeoForms Noon-Report Automation — runtime dependencies
+# Install with:  pip install -r requirements.txt
+# (or use environment.yml with conda — see README.)
+
+# --- Data fetch (Databricks Delta Sharing) ---
+delta-sharing>=1.0        # pulls the vessel data as pandas frames
+pandas>=2.0
+truststore>=0.9           # route TLS through the OS cert store (corporate proxy CA)
+
+# --- Mapping / config ---
+PyYAML>=6.0               # human-friendly mapping & config files (with comments)
+
+# --- Code generation (the encrypted "code") ---
+cryptography>=42.0        # AES-128-CBC, matches the form's CryptoJS byte-for-byte
+
+# --- Email (Microsoft Graph, app-only) ---
+msal>=1.28                # Azure AD app-only (client-credentials) token acquisition
+requests>=2.31            # Graph REST calls

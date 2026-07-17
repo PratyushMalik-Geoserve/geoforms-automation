@@ -1,0 +1,38 @@
+# ============================================================================
+#  Bunker Report  ->  BunkerReportForm
+#  Event-driven (only when bunkering happens), fed by BDN records in
+#  silver_slog_fuels. NOTE: the fuels extract was EMPTY in the sample data, so
+#  this file is a well-structured STARTER — verify column names against a real
+#  bunkering once you have one, using tools/decode_code.py.
+#
+#  It does NOT `include: _common` (a bunker report shares almost no fields with
+#  the performance reports).
+# ============================================================================
+meta:
+  report: bunker
+  form_id: BunkerReportForm
+  source_table: fuels
+  # There is no single "Bunker" event type in logabstractentries; selection for
+  # this report is by the presence of a fuels/BDN record in the window. See
+  # selection.py notes. Leave event_types empty.
+  event_types: []
+
+fields:
+  # These come from the BDN (fuels) record and/or the associated port call.
+  # bdnnumber-derived voyage/port often need the voyage context — bind to your
+  # extract's columns or leave for manual entry.
+  # voyagenumber: {source: ..., transform: extract_int}
+  bargename: {source: BdnLocation, verify: true, note: "Placeholder: barge/supplier location."}
+  reporttime:
+    source: BdnDateTime
+    transform: iso_datetime
+    verify: true
+    note: "Bunkering Completed timestamp (BDN date/time)."
+  mainremarks: {const: ""}
+
+tables:
+  # Fuel type & quantity lifted, one row per BDN line. Wire up when you have a
+  # bunkering. Candidate columns (silver_slog_fuels): TypeKey/FuelClass,
+  # BdnNumber, Density, Sulphur, Viscosity, LowerHeatingValue.
+  gsfueltypeandquantity: {builder: manual}
+  bdnbiofuel: {builder: manual}

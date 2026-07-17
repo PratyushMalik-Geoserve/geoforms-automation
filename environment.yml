@@ -1,0 +1,23 @@
+# Conda environment for the GeoForms automation.
+# Create/update with:
+#   conda env create -f environment.yml      (first time)
+#   conda env update -f environment.yml      (later)
+# Then:  conda activate geoforms
+#
+# NOTE: this mirrors the existing "misc" env used by the original
+# DataDownloader scripts. If you already have that env working, you can
+# just `pip install -r requirements.txt` into it instead.
+name: geoforms
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pandas>=2.0
+  - pip
+  - pip:
+      - delta-sharing>=1.0
+      - truststore>=0.9
+      - PyYAML>=6.0
+      - cryptography>=42.0
+      - msal>=1.28
+      - requests>=2.31

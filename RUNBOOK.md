@@ -182,7 +182,7 @@ each is and how it's used:
 | CSV file | Rows (sample) | What it is | Used for |
 |----------|---------------|------------|----------|
 | **`logabstractentries`** | 43 | The **flattened "log abstract"** — one tidy row per event with 457 ready-to-use columns (drafts, ROB by fuel class, distances, consumptions, position, times). | ✅ **Primary source** for Noon/Arrival/Departure. This is what the mapping reads. |
-| **`eventreports`** | 63 | The **raw event** behind each log-abstract row. Column `EventReportData` is a big nested blob (134 sections: per-engine, per-boiler, weather detail, berthings, speed orders, fuel ROBs by id…). Joins via `eventreports.Id == logabstractentries.EventId`. | ⚠️ **Richer but messier** alternative. Can fill gaps `logabstractentries` doesn't have (see below). Not wired in yet. |
+| **`eventreports`** | 63 | The **raw event** behind each log-abstract row. Column `EventReportData` is a big nested blob (134 sections: per-engine, per-boiler, weather detail, berthings, speed orders, fuel ROBs by id…). Joins via `eventreports.Id == logabstractentries.EventId`. | ✅ **Now wired for the WEATHER block** (air temp, sea temp, barometric pressure, wind force/direction, sea height) via `table: eventdata`. More sections available on request. |
 | **`fuels`** | **0 (empty)** | BDN / bunkering records (fuel grade, density, sulphur, BDN number…). | Needed for the **Bunker Report**. Empty in your sample, so the bunker mapping is a documented skeleton until a bunkering appears. |
 | voyages, ships, managementdata, officers, operatingmaterials, configurations, billofladings | small/empty | Reference/dimension tables (vessel name, voyage, master, oil densities). | ships/officers used for identity & master's name; others available to mappings via `table:`. |
 
@@ -191,21 +191,21 @@ each is and how it's used:
 - **`logabstractentries`: yes, fully.** It's the correct primary source — it *is*
   the standardized noon abstract, already flattened and unit-consistent, so it's
   the cleanest thing to map from. The current mapping is built on it and works.
-- **`eventreports.EventReportData`: examined, not yet wired in.** It's a *raw*
-  view of the same events. It genuinely has some things `logabstractentries`
-  lacks — notably **weather detail** (air temp, barometric pressure, swell) and
-  **per-engine/boiler/speed-order** nested data. Catch: it's stored as a Python
-  blob (not clean JSON), values are in different units (e.g. air temp in
-  **Kelvin**), several fields are null in your sample, and its fuel ROBs are keyed
-  by numeric fuel IDs that need the (empty) `fuels` table to name. So it's a
-  worthwhile **enhancement** for specific gap fields, but not a drop-in
-  replacement — and not needed for the core noon report to be correct.
+- **`eventreports.EventReportData`: now wired for the WEATHER block.** It's a
+  *raw* view of the same events with things `logabstractentries` lacks. The
+  weather fields (`airtemp`, `seatemp`, `barpressure`, `mainwindforce`,
+  `winddirection`, `seaheight`) are mapped from it in `mappings/_common.yaml`
+  using `table: eventdata` and a dotted path (e.g.
+  `source: Weather.AirTemperature`). Units there are different and converted by
+  transforms — **Kelvin** → °C (`kelvin_to_celsius`), **Pascal** → bar
+  (`pa_to_bar`), **radians** → degrees, Beaufort as-is. The reader
+  (`geoforms/eventdata.py`) handles both the Python-repr blob (as in your sample
+  CSVs) and clean JSON. Still available but not yet wired: per-engine/boiler
+  hours, speed orders, berthings — ask if you want those too.
 - **`fuels`: empty**, so the Bunker Report can't be exercised with this extract.
 
-**Recommendation:** verify the `logabstractentries` mapping first (Part C) — that
-covers the daily noon report. Then, if you want the extra weather/engine fields,
-ask me to wire in `eventreports.EventReportData` for those specific gaps (it's a
-self-contained add-on; I've already mapped out exactly where each value lives).
+To point any field at the raw event data, add `table: eventdata` and a dotted
+path, e.g. `swellheight: {source: Weather.Swell1WaveHeight, table: eventdata}`.
 
 ---
 

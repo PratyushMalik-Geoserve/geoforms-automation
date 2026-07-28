@@ -28,9 +28,9 @@ fields:
   # ---- VOYAGE (shared subset) --------------------------------------------
   voyagenumber:
     source: VoyageName
-    transform: extract_int
+    transform: extract_digits
     verify: true
-    note: "'02762CPZ-2' -> 2762. Confirm the charterer's voyage-number convention."
+    note: "'02762CPZ-2' -> '02762' (leading zero KEPT). Confirm the voyage-number convention."
   latitude: {source: Latitude, transform: decimal_deg_to_lat}
   longitude: {source: Longitude, transform: decimal_deg_to_lon}
   vesselcondition:
@@ -137,26 +137,44 @@ fields:
   # fueltempatflowmeter: ...
   # sterntubelublosttosealtr: SterntubeLubricationOilRob
 
-  # ---- WEATHER ------------------------------------------------------------
+  # ---- WEATHER (from eventreports.EventReportData.Weather — richer than the
+  #      flat log abstract; joins via EventId). Units: temps in KELVIN, pressure
+  #      in PASCAL, WindDir in RADIANS, WindSpeedBft already in Beaufort. --------
+  airtemp:
+    source: Weather.AirTemperature
+    table: eventdata
+    transform: kelvin_to_celsius
+    note: "Kelvin -> degC (301.15 K -> 28.0)."
+  seatemp:
+    source: Weather.SeaWaterTemperature
+    table: eventdata
+    transform: kelvin_to_celsius
+    note: "Kelvin -> degC. Often null in the sample."
+  barpressure:
+    source: Weather.BarometricPressure
+    table: eventdata
+    transform: pa_to_bar
+    note: "Pascals -> bar (101600 Pa -> 1.016). Use pa_to_mbar if the form wants mbar."
   mainwindforce:
-    source: WindForce
+    source: Weather.WindSpeedBft
+    table: eventdata
     transform: round
     precision: 0
-    verify: true
-    note: "Select is Beaufort 00..12. If WindForce is m/s or knots, convert first."
+    note: "Already Beaufort; snapped to the 00..12 options."
   winddirection:
-    source: WindDirection
+    source: Weather.WindDir
+    table: eventdata
     transform: radians_to_degrees
-    note: "radians -> degrees; snapped to the nearest 22.5° compass option."
+    note: "radians -> degrees; snapped to the nearest 22.5 deg compass option."
   seaheight:
-    source: WaveHeight
+    source: Weather.WindWaveHeight
+    table: eventdata
     transform: round
     precision: 1
-    verify: true
-    note: "Mapping WaveHeight to Sea Height. Confirm sea vs. swell vs. wave."
-  # Not in the sample extract (crew-entered): airtemp, seatemp, barpressure,
-  # swell, swellheight, swelldirection, mainseastate, seadirection.
-  # seatemp: SeaWaterTemperature   # present in schema, empty in sample
+    note: "Wind-driven sea height (m)."
+  # Still crew-entered / null in the sample: swell, swellheight, swelldirection,
+  # mainseastate, seadirection. Swell paths exist (Weather.Swell1WaveHeight /
+  # Weather.Swell1WaveDir) — wire them if your extract populates them.
 
   # ---- SLOPS AND FRESH WATER ---------------------------------------------
   freshwaterrob: {source: FreshWaterRob, transform: round, precision: 2, note: "already MT."}

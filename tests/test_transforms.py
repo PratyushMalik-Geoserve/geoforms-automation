@@ -21,8 +21,16 @@ def test_directions_and_numbers():
     # 4.920083 rad -> ~281.9 deg
     assert float(t.radians_to_degrees(4.920083)) == 281.9
     assert t.scale(0.24839859, factor=100, precision=2) == "24.84"
-    assert t.extract_int("02762CPZ-2") == "2762"
+    assert t.extract_int("02762CPZ-2") == "2762"          # leading zero stripped
+    assert t.extract_digits("02762CPZ-2") == "02762"      # leading zero KEPT
     assert t.to_int(52.4) == "52"
+
+
+def test_weather_units():
+    assert t.kelvin_to_celsius(296.15) == "23.0"
+    assert t.kelvin_to_celsius(301.1499938964844, precision=1) == "28.0"
+    assert t.pa_to_bar(101600.0) == "1.016"
+    assert t.pa_to_mbar(101600.0) == "1016.0"
 
 
 def test_sum_and_maps():

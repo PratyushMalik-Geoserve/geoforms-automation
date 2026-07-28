@@ -20,8 +20,9 @@ The mapping's `source` columns are read from the CSV named by `meta.source_table
 - **`logabstractentries`** — the flattened "log abstract": one tidy row per event,
   457 ready-to-use columns. **Primary source** for noon/arrival/departure.
 - **`eventreports.EventReportData`** — the *raw* nested version of the same events
-  (richer weather/engine detail; joins `Id == logabstractentries.EventId`). Not
-  wired in by default (different units/format). See RUNBOOK Part D.
+  (richer weather/engine detail; joins `Id == logabstractentries.EventId`). Read
+  it with `table: eventdata` + a dotted path (e.g. `source: Weather.AirTemperature`).
+  The weather block is already wired this way. See RUNBOOK Part D.
 - **`fuels`** — BDN/bunkering records for the Bunker Report (was empty in the sample).
 
 To read a value from a reference table instead of the primary one:

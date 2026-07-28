@@ -182,11 +182,12 @@ code diverge from the form's CryptoJS, it fails.
   live (RUNBOOK Part C). Fields the crew type by hand and empty in the sample
   (many TECHNICAL/WEATHER gauges) are left unmapped on purpose.
 - 📄 **Data sources:** the mapping reads `logabstractentries` (the flattened noon
-  abstract — the correct primary source). `eventreports.EventReportData` is a
-  richer *raw* view of the same events (extra weather/engine detail, but Kelvin
-  units + a Python-blob format + null gaps) — examined, available to wire in for
-  gap fields on request. `fuels` (bunker BDNs) was empty in the sample. See
-  RUNBOOK Part D.
+  abstract — primary source) **and** `eventreports.EventReportData` (the richer
+  *raw* view of the same events, joined on `EventId`). The weather block
+  (air temp, sea temp, barometric pressure, wind force/direction, sea height) is
+  now wired from `eventreports` via `table: eventdata` — see `mappings/_common.yaml`.
+  Units there differ (Kelvin, Pascal, radians) and are converted by transforms.
+  `fuels` (bunker BDNs) was empty in the sample. See RUNBOOK Part D.
 - 🔜 Some nested tables (upcoming ports, berthing, fuel changeover, BDN bunker
   lines) are `builder: manual` placeholders; the bunker-ROB-by-fuel table is
   implemented as a starter.

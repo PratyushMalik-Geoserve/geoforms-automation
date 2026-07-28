@@ -18,6 +18,7 @@ from typing import Any
 from . import transforms as T
 from .config import VesselConfig
 from .datastore import Datastore
+from .eventdata import get_path, load_event_data_for_row
 from .formspec import FormSpec
 from .mapping import FieldMapping, ReportMapping
 from .tablebuilders import build_table
@@ -96,14 +97,24 @@ def snap_to_option(value: Any, options: list[str]) -> Any:
 # --------------------------------------------------------------------------- #
 # Value resolution
 # --------------------------------------------------------------------------- #
-def _get_source(fm: FieldMapping, row: dict, store: Datastore, ship_id: int) -> Any:
-    """Fetch the raw source value(s) for a field mapping."""
+def _get_source(fm: FieldMapping, row: dict, store: Datastore, ship_id: int,
+                eventdata: dict | None = None) -> Any:
+    """Fetch the raw source value(s) for a field mapping.
+
+    `table:` selects where each `source` is read from:
+      (default)   -> the selected primary row
+      eventdata   -> a dotted path into the linked eventreports EventReportData
+      <other>     -> the first row of that reference table (by ShipId)
+    """
     src = fm.source
     if src is None:
         return None
+    eventdata = eventdata or {}
 
     def one(col: str):
-        if fm.table:                       # read from a reference table instead
+        if fm.table == "eventdata":
+            return get_path(eventdata, col)
+        if fm.table:
             return store.ref_row(fm.table, ship_id).get(col)
         return row.get(col)
 
@@ -112,10 +123,11 @@ def _get_source(fm: FieldMapping, row: dict, store: Datastore, ship_id: int) -> 
     return one(src)
 
 
-def _resolve_value(fm: FieldMapping, ftype: str, row: dict, store: Datastore, ship_id: int) -> Any:
+def _resolve_value(fm: FieldMapping, ftype: str, row: dict, store: Datastore,
+                   ship_id: int, eventdata: dict | None = None) -> Any:
     if fm.has_const:
         return fm.const
-    raw = _get_source(fm, row, store, ship_id)
+    raw = _get_source(fm, row, store, ship_id, eventdata)
     tname = fm.transform or _AUTO_TRANSFORM.get(ftype, "identity")
     val = T.apply_transform(tname, raw, fm.params)
     if T.is_empty(val) and fm.default is not None:
@@ -131,6 +143,7 @@ def trace_fields(spec: FormSpec, mapping: ReportMapping, row: dict,
     """Return one record per mapped field showing exactly how it was derived:
     source column(s) -> raw value(s) -> transform -> final (post-snap) value."""
     out: list[dict] = []
+    eventdata = load_event_data_for_row(store, row)
     for name, fm in mapping.fields.items():
         fspec = spec.fields.get(name)
         ftype = fspec.type if fspec else "text"
@@ -141,10 +154,10 @@ def trace_fields(spec: FormSpec, mapping: ReportMapping, row: dict,
                            else (fm.source or "-"))
             if fm.table:
                 source_desc = f"{fm.table}:{source_desc}"
-            raw = _get_source(fm, row, store, vessel.ship_id)
+            raw = _get_source(fm, row, store, vessel.ship_id, eventdata)
         tname = "(const)" if fm.has_const else (fm.transform or _AUTO_TRANSFORM.get(ftype, "identity"))
         try:
-            value = _resolve_value(fm, ftype, row, store, vessel.ship_id)
+            value = _resolve_value(fm, ftype, row, store, vessel.ship_id, eventdata)
         except Exception as e:
             value = f"<ERROR: {e}>"
         snapped_from = None
@@ -224,12 +237,13 @@ def build_form_object(
             )
 
     # 2. scalar fields.
+    eventdata = load_event_data_for_row(store, row)
     filled = 0
     for name, fm in mapping.fields.items():
         fspec = spec.fields.get(name)
         ftype = fspec.type if fspec else "text"
         try:
-            val = _resolve_value(fm, ftype, row, store, vessel.ship_id)
+            val = _resolve_value(fm, ftype, row, store, vessel.ship_id, eventdata)
         except Exception as e:  # a bad transform shouldn't kill the whole run
             warnings.append(f"field '{name}': {e}")
             continue

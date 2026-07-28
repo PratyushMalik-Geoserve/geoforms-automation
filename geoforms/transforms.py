@@ -133,6 +133,24 @@ def meters_to_nm(value: Any, precision: int | None = 2, **_) -> str | None:
     return divide(value, by=NM_IN_METRES, precision=precision)
 
 
+@register("kelvin_to_celsius")
+def kelvin_to_celsius(value: Any, precision: int | None = 1, **_) -> str | None:
+    x = _to_float(value)
+    return None if x is None else _fmt_number(x - 273.15, precision)
+
+
+@register("pa_to_bar")
+def pa_to_bar(value: Any, precision: int | None = 3, **_) -> str | None:
+    """Pascals -> bar (101600 Pa -> 1.016 bar)."""
+    return divide(value, by=100000.0, precision=precision)
+
+
+@register("pa_to_mbar")
+def pa_to_mbar(value: Any, precision: int | None = 1, **_) -> str | None:
+    """Pascals -> millibar / hPa (101600 Pa -> 1016.0 mbar)."""
+    return divide(value, by=100.0, precision=precision)
+
+
 @register("seconds_to_hours")
 def seconds_to_hours(value: Any, precision: int | None = 2, **_) -> str | None:
     return divide(value, by=3600.0, precision=precision)
@@ -269,7 +287,6 @@ def map_values(value: Any, values: dict | None = None, default: Any = None, **_)
 
 
 @register("extract_int")
-@register("extract_voyage_number")
 def extract_int(value: Any, **_) -> str | None:
     """First run of digits in a string, leading zeros stripped.
     '02762CPZ-2' -> '2762'."""
@@ -279,6 +296,17 @@ def extract_int(value: Any, **_) -> str | None:
     if not m:
         return None
     return str(int(m.group(0)))
+
+
+@register("extract_digits")
+@register("extract_voyage_number")
+def extract_digits(value: Any, **_) -> str | None:
+    """First run of digits, kept VERBATIM (leading zeros preserved).
+    '02762CPZ-2' -> '02762'."""
+    if is_empty(value):
+        return None
+    m = re.search(r"\d+", str(value))
+    return m.group(0) if m else None
 
 
 @register("upper")

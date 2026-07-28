@@ -12,6 +12,24 @@ departure_notice.yaml -> DepartureNoticeForm (include: _common)
 bunker_report.yaml    -> BunkerReportForm    (standalone)
 ```
 
+## Where the data comes from
+
+The mapping's `source` columns are read from the CSV named by `meta.source_table`
+(default `logabstractentries`), or from another table via `table:` on an entry.
+
+- **`logabstractentries`** — the flattened "log abstract": one tidy row per event,
+  457 ready-to-use columns. **Primary source** for noon/arrival/departure.
+- **`eventreports.EventReportData`** — the *raw* nested version of the same events
+  (richer weather/engine detail; joins `Id == logabstractentries.EventId`). Not
+  wired in by default (different units/format). See RUNBOOK Part D.
+- **`fuels`** — BDN/bunkering records for the Bunker Report (was empty in the sample).
+
+To read a value from a reference table instead of the primary one:
+
+```yaml
+someField: {source: Name, table: ships}
+```
+
 ## Anatomy of a mapping file
 
 ```yaml

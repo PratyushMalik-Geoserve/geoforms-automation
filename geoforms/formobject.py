@@ -124,6 +124,44 @@ def _resolve_value(fm: FieldMapping, ftype: str, row: dict, store: Datastore, sh
 
 
 # --------------------------------------------------------------------------- #
+# Field-by-field trace (for the `explain` command — verifying the mapping)
+# --------------------------------------------------------------------------- #
+def trace_fields(spec: FormSpec, mapping: ReportMapping, row: dict,
+                 store: Datastore, vessel: VesselConfig) -> list[dict]:
+    """Return one record per mapped field showing exactly how it was derived:
+    source column(s) -> raw value(s) -> transform -> final (post-snap) value."""
+    out: list[dict] = []
+    for name, fm in mapping.fields.items():
+        fspec = spec.fields.get(name)
+        ftype = fspec.type if fspec else "text"
+        if fm.has_const:
+            source_desc, raw = "(const)", fm.const
+        else:
+            source_desc = (", ".join(fm.source) if isinstance(fm.source, (list, tuple))
+                           else (fm.source or "-"))
+            if fm.table:
+                source_desc = f"{fm.table}:{source_desc}"
+            raw = _get_source(fm, row, store, vessel.ship_id)
+        tname = "(const)" if fm.has_const else (fm.transform or _AUTO_TRANSFORM.get(ftype, "identity"))
+        try:
+            value = _resolve_value(fm, ftype, row, store, vessel.ship_id)
+        except Exception as e:
+            value = f"<ERROR: {e}>"
+        snapped_from = None
+        if fspec and fspec.is_select and value is not None:
+            snapped = snap_to_option(value, fspec.options)
+            if str(snapped) != str(value):
+                snapped_from = value
+                value = snapped
+        out.append({
+            "field": name, "type": ftype, "source": source_desc,
+            "raw": raw, "transform": tname, "value": value,
+            "snapped_from": snapped_from, "verify": fm.verify, "note": fm.note,
+        })
+    return out
+
+
+# --------------------------------------------------------------------------- #
 # Master name
 # --------------------------------------------------------------------------- #
 def _fill_master(form_object: dict, spec: FormSpec, store: Datastore, vessel: VesselConfig) -> None:

@@ -95,6 +95,54 @@ def cmd_list(_args) -> int:
     return 0
 
 
+def cmd_explain(args) -> int:
+    """Print a field-by-field trace of the mapping for one report/date, so you
+    can eyeball that each transform produced the right value."""
+    from .config import load_settings, load_vessel
+    from .datastore import Datastore
+    from .formobject import trace_fields
+    from .formspec import load_formspec
+    from .mapping import load_mapping
+    from .pipeline import REPORT_MAPPINGS
+    from .selection import resolve_target_date, select_report_row
+
+    settings = load_settings()
+    vessel = load_vessel(args.vessel)
+    report = args.report.lower()
+    if report not in REPORT_MAPPINGS:
+        print(f"Unknown report '{report}'. Choose from {list(REPORT_MAPPINGS)}.")
+        return 1
+    store = Datastore.load(settings.path("data_dir") / vessel.key)
+    mapping = load_mapping(REPORT_MAPPINGS[report])
+    spec = load_formspec(str(vessel.form_html), mapping.form_id)
+    target = resolve_target_date(args.date, settings)
+    sel = select_report_row(store, mapping, vessel, settings, target)
+    print(f"\n{vessel.key} / {report} / {target.isoformat()} - {sel.reason}\n")
+    if sel.row is None:
+        return 1
+
+    def clip(v, n):
+        s = "" if v is None else str(v)
+        return s if len(s) <= n else s[: n - 2] + ".."
+
+    rows = trace_fields(spec, mapping, sel.row, store, vessel)
+    hdr = f"{'FORM FIELD':<34}{'SOURCE COLUMN(S)':<34}{'RAW':<20}{'->':<3}{'FINAL VALUE':<26}{'!':<2}"
+    print(hdr)
+    print("-" * len(hdr))
+    for r in rows:
+        flag = "?" if r["verify"] else ""
+        raw = r["raw"]
+        raw = "[" + ", ".join(clip(x, 8) for x in raw) + "]" if isinstance(raw, list) else clip(raw, 18)
+        val = clip(r["value"], 24)
+        if r["snapped_from"] is not None:
+            val = f"{clip(r['value'],16)} (snap<-{clip(r['snapped_from'],6)})"
+        print(f"{clip(r['field'],33):<34}{clip(r['source'],33):<34}{raw:<20}{'->':<3}{val:<26}{flag:<2}")
+    nverify = sum(1 for r in rows if r["verify"])
+    print(f"\n{len(rows)} mapped fields, {nverify} flagged '?' = verify. "
+          f"Tables and metadata are added on top of these (see the .json output).")
+    return 0
+
+
 def cmd_decode(args) -> int:
     import json
     from pathlib import Path
@@ -144,6 +192,12 @@ def build_parser() -> argparse.ArgumentParser:
     l = sub.add_parser("list", help="list configured vessels")
     l.set_defaults(func=cmd_list)
 
+    e = sub.add_parser("explain", help="show the field-by-field mapping trace for a report/date")
+    e.add_argument("--vessel", required=True)
+    e.add_argument("--report", default="noon", help="noon|arrival|departure|bunker")
+    e.add_argument("--date", help="YYYY-MM-DD | today | yesterday")
+    e.set_defaults(func=cmd_explain)
+
     d = sub.add_parser("decode", help="decrypt a code (string, .code.txt, or .eml) to JSON")
     d.add_argument("code", help="the code, or a path to a file containing it")
     d.set_defaults(func=cmd_decode)
@@ -151,6 +205,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Windows consoles default to cp1252 and choke on glyphs like — / …
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
     load_dotenv()
     parser = build_parser()
     args = parser.parse_args(argv)

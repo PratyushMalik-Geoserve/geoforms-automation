@@ -8,6 +8,10 @@ address via Microsoft Graph — where an existing automated process ingests it.
 Built to run **manually per day now** and be flipped to **fully unattended**
 (Windows Task Scheduler) later, for **any number of vessels**.
 
+> **New here / not sure what runs what? Read [RUNBOOK.md](RUNBOOK.md) first** —
+> it explains the data flow, what to check, what to fill in, and how to verify
+> the mapping, in plain English.
+
 ```
   Databricks                                                     Microsoft Graph
   Delta Sharing        this repository                          (app-only send)
@@ -86,11 +90,15 @@ python -m geoforms run --vessel eagle_passos --report noon --send
 
 ```powershell
 python -m geoforms list                                   # vessels & reports
+python -m geoforms explain --vessel eagle_passos --report noon --date 2026-07-13   # field-by-field mapping trace
 python -m geoforms fetch --vessel eagle_passos            # download today's window
 python -m geoforms run --vessel eagle_passos --report noon --fetch --dry-run
 python -m geoforms run --vessel all --report all --send   # every vessel & report, live
 python -m geoforms decode output\eagle_passos\noon_2026-07-13.code.txt
 ```
+
+`explain` is your mapping-verification tool: it prints, per field, the source
+column → raw value → transform → final value (see RUNBOOK Part C).
 
 `run` flags: `--vessel <key|all>`, `--report <noon|arrival|departure|bunker|all>`,
 `--date <YYYY-MM-DD|today|yesterday>`, `--fetch` (pull fresh data first),
@@ -169,10 +177,16 @@ code diverge from the form's CryptoJS, it fails.
   generation (CryptoJS-verified), e-mail body/.eml, Graph sender, CLI, multi-vessel,
   dry-run/live, tests — all working end-to-end on the sample data.
 - ⚠️ Mapping bindings flagged `verify: true` are best-guesses (units / exact
-  column) from a single sample extract. Confirm them against one real manual
-  submission per report (decode tool) before going live. Fields the crew type by
-  hand and that were empty in the sample (many TECHNICAL/WEATHER gauges) are left
-  unmapped on purpose — wire them up if your extract carries them.
+  column) from a single sample extract. Confirm them with `geoforms explain` +
+  the decode tool against one real manual submission per report before going
+  live (RUNBOOK Part C). Fields the crew type by hand and empty in the sample
+  (many TECHNICAL/WEATHER gauges) are left unmapped on purpose.
+- 📄 **Data sources:** the mapping reads `logabstractentries` (the flattened noon
+  abstract — the correct primary source). `eventreports.EventReportData` is a
+  richer *raw* view of the same events (extra weather/engine detail, but Kelvin
+  units + a Python-blob format + null gaps) — examined, available to wire in for
+  gap fields on request. `fuels` (bunker BDNs) was empty in the sample. See
+  RUNBOOK Part D.
 - 🔜 Some nested tables (upcoming ports, berthing, fuel changeover, BDN bunker
   lines) are `builder: manual` placeholders; the bunker-ROB-by-fuel table is
   implemented as a starter.

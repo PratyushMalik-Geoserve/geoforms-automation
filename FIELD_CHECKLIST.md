@@ -31,7 +31,7 @@ Unmapped reason categories: **A** = wireable now (data present) | **B** = column
 - [x] `vesselcondition` (data: VoyageStage -> map_values)
 - [x] `mainremarks` (data: Remarks -> auto)
 - [x] `port` (data: PortName -> auto)
-- [ ] `portetd` [datetime] - **B**: EtdEts column exists, empty in this window
+- [x] `portetd` (data: EtdEts -> iso_datetime)
 - [x] `withiniceedge` (data: IsInIceConditions -> bool_to_yesno)
 - [x] `refugeportcall` (const: 'No')
 - [x] `stsoperation` (const: 'No')
@@ -41,7 +41,7 @@ Unmapped reason categories: **A** = wireable now (data present) | **B** = column
 
 **DISTANCE AND VESSEL**
 
-- [ ] `cpspeed` [decimal] - **A**: voyages.SpeedOrders present (7/7) but nested -> parse the speed-order blob
+- [x] `cpspeed` (data: IntendedSpeedNext24Hrs -> round)
 - [x] `observeddistancesincelastreport` (data: DistanceOverGround -> meters_to_nm)
 - [x] `enginedistance` (data: DistanceThroughWater -> meters_to_nm)
 - [x] `distbyspeedlognm` (data: DistanceThroughWater -> meters_to_nm)
@@ -49,21 +49,21 @@ Unmapped reason categories: **A** = wireable now (data present) | **B** = column
 - [x] `mainenginehrs` (data: SteamingTime -> seconds_to_hours)
 - [x] `steaminghours` (data: SteamingTime -> seconds_to_hours)
 - [x] `reportedspeed` (data: AverageSpeedSinceLastReport -> round)
-- [ ] `mainenginerevs` [integer] - **B**: MeAverageRotationalSpeed is a rate; 'total revs' definition unclear
+- [x] `mainenginerevs` (data: MeAverageRotationalSpeed, SteamingTime -> product)
 - [x] `averagerpm` (data: MeAverageRotationalSpeed -> scale)
 - [x] `mainenginekwhrs` (data: MeWork -> divide)
 - [x] `averagekw` (data: MePower -> divide)
-- [ ] `generatorone` [decimal] - **A**: eventdata EngineOperations AE_AE1 RunningHours -> hrs (needs AE builder)
-- [ ] `generatoronekwhrs` [decimal] - **A**: eventdata AE_AE1 AveragePower x hours -> kWh (needs AE builder)
-- [ ] `generatortwo` [decimal] - **B**: eventdata AE_AE2 exists but idle this event
-- [ ] `generatortwokwhrs` [decimal] - **B**: eventdata AE_AE2 exists but idle this event
-- [ ] `generatorthree` [decimal] - **B**: eventdata AE_AE3 exists but idle this event
-- [ ] `generatorthreekwhrs` [decimal] - **B**: eventdata AE_AE3 exists but idle this event
-- [ ] `generatorfour` [decimal] - **B**: eventdata AE_AE4 exists but idle this event
-- [ ] `generatorfourkwhrs` [decimal] - **B**: eventdata AE_AE4 exists but idle this event
-- [ ] `meoutput` [decimal] - **A**: MeLoad populated (31/43) e.g. 'ME1 : 32%' -> parse the percent
+- [x] `generatorone` (data: eventdata:EngineOperations -> engine_hours)
+- [x] `generatoronekwhrs` (data: eventdata:EngineOperations -> engine_kwh)
+- [x] `generatortwo` (data: eventdata:EngineOperations -> engine_hours)
+- [x] `generatortwokwhrs` (data: eventdata:EngineOperations -> engine_kwh)
+- [x] `generatorthree` (data: eventdata:EngineOperations -> engine_hours)
+- [x] `generatorthreekwhrs` (data: eventdata:EngineOperations -> engine_kwh)
+- [x] `generatorfour` (data: eventdata:EngineOperations -> engine_hours)
+- [x] `generatorfourkwhrs` (data: eventdata:EngineOperations -> engine_kwh)
+- [x] `meoutput` (data: MeLoad -> extract_percent)
 - [ ] `fwgeneratorhours` [decimal] - **C**: no FW-generator running-hours column
-- [ ] `avgcargotemp` [decimal] - **B**: AverageCargoTemperature exists, empty in this window
+- [x] `avgcargotemp` (data: AverageCargoTemperature -> round)
 - [x] `heading` (data: GeneralCourse -> radians_to_degrees)
 - [x] `auxboilerhours` (data: BoilerRunningHours -> seconds_to_hours)
 - [ ] `Incineratorhours` [decimal] - **C**: only incinerator consumption MASS exists, not running hours
@@ -86,15 +86,15 @@ Unmapped reason categories: **A** = wireable now (data present) | **B** = column
 - [ ] `egbexhgastempin` [decimal] - **C**: engine-room gauge reading; no column in the extract
 - [ ] `egbexhgastempoutdegc` [decimal] - **C**: engine-room gauge reading; no column in the extract
 - [ ] `fueltempatflowmeter` [decimal] - **C**: engine-room gauge reading; no column in the extract
-- [ ] `aeseaload` [decimal] - **A**: eventdata EngineOperations AE AveragePower (806000 W -> 806 kW)
+- [x] `aeseaload` (data: eventdata:EngineOperations -> ae_load_kw)
 - [ ] `sterntubelublosttosealtr` [decimal] - **C**: no 'lost to sea' column (only a stern-tube ROB)
 - [x] `robhightbncylinderoilltr` (data: MeCylinderOilHSRob -> auto)
 - [x] `roblowtbncylinderoilltr` (data: MeCylinderOilLSRob -> auto)
 - [x] `robmecrankcaseluboil` (data: MeCirculatingOilRob -> auto)
 - [x] `robaeluboilltr` (data: AeCirculatingOilRob -> auto)
 - [ ] `totalbilgewatertankrobcubm` [decimal] - **C**: no matching column found in the extract
-- [ ] `totalbilgewatertankcontentofmax` [decimal] - **A**: FillingRatioBilgeTanks populated (27/43) x100 -> %
-- [ ] `totalsludgetankcontentofmax` [decimal] - **A**: FillingRatioSludgeTanks populated (27/43) x100 -> %
+- [x] `totalbilgewatertankcontentofmax` (data: FillingRatioBilgeTanks -> scale)
+- [x] `totalsludgetankcontentofmax` (data: FillingRatioSludgeTanks -> scale)
 - [x] `totalsludgetankrobcubm` (data: SludgeRob -> auto)
 
 **WEATHER**
@@ -145,7 +145,7 @@ Unmapped reason categories: **A** = wireable now (data present) | **B** = column
 
 **IGS / HEATING / CLEANING INFORMATION**
 
-- [ ] `igsrunninghours` [decimal] - **A**: InertGasGeneratorOperatingHours populated (5/43, in port) -> hrs
+- [x] `igsrunninghours` (data: InertGasGeneratorOperatingHours -> seconds_to_hours)
 - [ ] `hourscargotankheatingmaintained` [decimal] - **C**: cargo-tank op; crew-entered
 - [ ] `numberoftanksheatingmaintained` [integer] - **C**: cargo-tank op; crew-entered
 - [ ] `hourscargotankheatingincreased` [decimal] - **C**: cargo-tank op; crew-entered
@@ -155,8 +155,8 @@ Unmapped reason categories: **A** = wireable now (data present) | **B** = column
 
 **SHORE-SIDE ELECTRICITY (AT BERTH)**
 
-- [ ] `shoreelectricitykwhrs` [decimal] - **B**: ShorePowerWork exists, empty (only on shore power in port)
-- [ ] `shoreelectricityrunninghrs` [decimal] - **B**: ShorePowerDuration exists, empty (only on shore power)
+- [x] `shoreelectricitykwhrs` (data: ShorePowerWork -> divide)
+- [x] `shoreelectricityrunninghrs` (data: ShorePowerDuration -> seconds_to_hours)
 
 **MASTER'S NAME**
 
@@ -194,7 +194,7 @@ Unmapped reason categories: **A** = wireable now (data present) | **B** = column
 
 **DISTANCE AND VESSEL**
 
-- [ ] `cpspeed` [decimal] - **A**: voyages.SpeedOrders present (7/7) but nested -> parse the speed-order blob
+- [x] `cpspeed` (data: IntendedSpeedNext24Hrs -> round)
 - [x] `observeddistancesincelastreport` (data: DistanceOverGround -> meters_to_nm)
 - [x] `enginedistance` (data: DistanceThroughWater -> meters_to_nm)
 - [x] `distbyspeedlognm` (data: DistanceThroughWater -> meters_to_nm)
@@ -202,21 +202,21 @@ Unmapped reason categories: **A** = wireable now (data present) | **B** = column
 - [x] `mainenginehrs` (data: SteamingTime -> seconds_to_hours)
 - [x] `steaminghours` (data: SteamingTime -> seconds_to_hours)
 - [x] `reportedspeed` (data: AverageSpeedSinceLastReport -> round)
-- [ ] `mainenginerevs` [integer] - **B**: MeAverageRotationalSpeed is a rate; 'total revs' definition unclear
+- [x] `mainenginerevs` (data: MeAverageRotationalSpeed, SteamingTime -> product)
 - [x] `averagerpm` (data: MeAverageRotationalSpeed -> scale)
 - [x] `mainenginekwhrs` (data: MeWork -> divide)
 - [x] `averagekw` (data: MePower -> divide)
-- [ ] `generatorone` [decimal] - **A**: eventdata EngineOperations AE_AE1 RunningHours -> hrs (needs AE builder)
-- [ ] `generatoronekwhrs` [decimal] - **A**: eventdata AE_AE1 AveragePower x hours -> kWh (needs AE builder)
-- [ ] `generatortwo` [decimal] - **B**: eventdata AE_AE2 exists but idle this event
-- [ ] `generatortwokwhrs` [decimal] - **B**: eventdata AE_AE2 exists but idle this event
-- [ ] `generatorthree` [decimal] - **B**: eventdata AE_AE3 exists but idle this event
-- [ ] `generatorthreekwhrs` [decimal] - **B**: eventdata AE_AE3 exists but idle this event
-- [ ] `generatorfour` [decimal] - **B**: eventdata AE_AE4 exists but idle this event
-- [ ] `generatorfourkwhrs` [decimal] - **B**: eventdata AE_AE4 exists but idle this event
-- [ ] `meoutput` [decimal] - **A**: MeLoad populated (31/43) e.g. 'ME1 : 32%' -> parse the percent
+- [x] `generatorone` (data: eventdata:EngineOperations -> engine_hours)
+- [x] `generatoronekwhrs` (data: eventdata:EngineOperations -> engine_kwh)
+- [x] `generatortwo` (data: eventdata:EngineOperations -> engine_hours)
+- [x] `generatortwokwhrs` (data: eventdata:EngineOperations -> engine_kwh)
+- [x] `generatorthree` (data: eventdata:EngineOperations -> engine_hours)
+- [x] `generatorthreekwhrs` (data: eventdata:EngineOperations -> engine_kwh)
+- [x] `generatorfour` (data: eventdata:EngineOperations -> engine_hours)
+- [x] `generatorfourkwhrs` (data: eventdata:EngineOperations -> engine_kwh)
+- [x] `meoutput` (data: MeLoad -> extract_percent)
 - [ ] `fwgeneratorhours` [decimal] - **C**: no FW-generator running-hours column
-- [ ] `avgcargotemp` [decimal] - **B**: AverageCargoTemperature exists, empty in this window
+- [x] `avgcargotemp` (data: AverageCargoTemperature -> round)
 - [x] `heading` (data: GeneralCourse -> radians_to_degrees)
 - [x] `auxboilerhours` (data: BoilerRunningHours -> seconds_to_hours)
 - [ ] `Incineratorhours` [decimal] - **C**: only incinerator consumption MASS exists, not running hours
@@ -241,15 +241,15 @@ Unmapped reason categories: **A** = wireable now (data present) | **B** = column
 - [ ] `egbexhgastempin` [decimal] - **C**: engine-room gauge reading; no column in the extract
 - [ ] `egbexhgastempoutdegc` [decimal] - **C**: engine-room gauge reading; no column in the extract
 - [ ] `fueltempatflowmeter` [decimal] - **C**: engine-room gauge reading; no column in the extract
-- [ ] `aeseaload` [decimal] - **A**: eventdata EngineOperations AE AveragePower (806000 W -> 806 kW)
+- [x] `aeseaload` (data: eventdata:EngineOperations -> ae_load_kw)
 - [ ] `sterntubelublosttosealtr` [decimal] - **C**: no 'lost to sea' column (only a stern-tube ROB)
 - [x] `robhightbncylinderoilltr` (data: MeCylinderOilHSRob -> auto)
 - [x] `roblowtbncylinderoilltr` (data: MeCylinderOilLSRob -> auto)
 - [x] `robmecrankcaseluboil` (data: MeCirculatingOilRob -> auto)
 - [x] `robaeluboilltr` (data: AeCirculatingOilRob -> auto)
 - [ ] `totalbilgewatertankrobcubm` [decimal] - **C**: no matching column found in the extract
-- [ ] `totalbilgewatertankcontentofmax` [decimal] - **A**: FillingRatioBilgeTanks populated (27/43) x100 -> %
-- [ ] `totalsludgetankcontentofmax` [decimal] - **A**: FillingRatioSludgeTanks populated (27/43) x100 -> %
+- [x] `totalbilgewatertankcontentofmax` (data: FillingRatioBilgeTanks -> scale)
+- [x] `totalsludgetankcontentofmax` (data: FillingRatioSludgeTanks -> scale)
 - [x] `totalsludgetankrobcubm` (data: SludgeRob -> auto)
 
 **WEATHER**
@@ -286,7 +286,7 @@ Unmapped reason categories: **A** = wireable now (data present) | **B** = column
 
 **IGS / HEATING / CLEANING INFORMATION**
 
-- [ ] `igsrunninghours` [decimal] - **A**: InertGasGeneratorOperatingHours populated (5/43, in port) -> hrs
+- [x] `igsrunninghours` (data: InertGasGeneratorOperatingHours -> seconds_to_hours)
 - [ ] `hourscargotankheatingmaintained` [decimal] - **C**: cargo-tank op; crew-entered
 - [ ] `numberoftanksheatingmaintained` [integer] - **C**: cargo-tank op; crew-entered
 - [ ] `hourscargotankheatingincreased` [decimal] - **C**: cargo-tank op; crew-entered
@@ -345,18 +345,18 @@ Unmapped reason categories: **A** = wireable now (data present) | **B** = column
 
 **DISTANCE AND VESSEL**
 
-- [ ] `cpspeed` [decimal] - **A**: voyages.SpeedOrders present (7/7) but nested -> parse the speed-order blob
+- [x] `cpspeed` (data: IntendedSpeedNext24Hrs -> round)
 - [x] `observeddistancesincelastreport` (data: DistanceOverGround -> meters_to_nm)
 - [x] `mainenginehrs` (data: SteamingTime -> seconds_to_hours)
 - [x] `reportedspeed` (data: AverageSpeedSinceLastReport -> round)
-- [ ] `generatorone` [decimal] - **A**: eventdata EngineOperations AE_AE1 RunningHours -> hrs (needs AE builder)
-- [ ] `generatoronekwhrs` [decimal] - **A**: eventdata AE_AE1 AveragePower x hours -> kWh (needs AE builder)
-- [ ] `generatortwo` [decimal] - **B**: eventdata AE_AE2 exists but idle this event
-- [ ] `generatortwokwhrs` [decimal] - **B**: eventdata AE_AE2 exists but idle this event
-- [ ] `generatorthree` [decimal] - **B**: eventdata AE_AE3 exists but idle this event
-- [ ] `generatorthreekwhrs` [decimal] - **B**: eventdata AE_AE3 exists but idle this event
-- [ ] `generatorfour` [decimal] - **B**: eventdata AE_AE4 exists but idle this event
-- [ ] `generatorfourkwhrs` [decimal] - **B**: eventdata AE_AE4 exists but idle this event
+- [x] `generatorone` (data: eventdata:EngineOperations -> engine_hours)
+- [x] `generatoronekwhrs` (data: eventdata:EngineOperations -> engine_kwh)
+- [x] `generatortwo` (data: eventdata:EngineOperations -> engine_hours)
+- [x] `generatortwokwhrs` (data: eventdata:EngineOperations -> engine_kwh)
+- [x] `generatorthree` (data: eventdata:EngineOperations -> engine_hours)
+- [x] `generatorthreekwhrs` (data: eventdata:EngineOperations -> engine_kwh)
+- [x] `generatorfour` (data: eventdata:EngineOperations -> engine_hours)
+- [x] `generatorfourkwhrs` (data: eventdata:EngineOperations -> engine_kwh)
 - [x] `auxboilerhours` (data: BoilerRunningHours -> seconds_to_hours)
 - [ ] `Incineratorhours` [decimal] - **C**: only incinerator consumption MASS exists, not running hours
 - [ ] `fwgeneratorhours` [decimal] - **C**: no FW-generator running-hours column
@@ -370,15 +370,15 @@ Unmapped reason categories: **A** = wireable now (data present) | **B** = column
 
 **TECHNICAL PARAMETERS**
 
-- [ ] `aeseaload` [decimal] - **A**: eventdata EngineOperations AE AveragePower (806000 W -> 806 kW)
+- [x] `aeseaload` (data: eventdata:EngineOperations -> ae_load_kw)
 - [ ] `sterntubelublosttosealtr` [decimal] - **C**: no 'lost to sea' column (only a stern-tube ROB)
 - [x] `robhightbncylinderoilltr` (data: MeCylinderOilHSRob -> auto)
 - [x] `roblowtbncylinderoilltr` (data: MeCylinderOilLSRob -> auto)
 - [x] `robmecrankcaseluboil` (data: MeCirculatingOilRob -> auto)
 - [x] `robaeluboilltr` (data: AeCirculatingOilRob -> auto)
 - [ ] `totalbilgewatertankrobcubm` [decimal] - **C**: no matching column found in the extract
-- [ ] `totalbilgewatertankcontentofmax` [decimal] - **A**: FillingRatioBilgeTanks populated (27/43) x100 -> %
-- [ ] `totalsludgetankcontentofmax` [decimal] - **A**: FillingRatioSludgeTanks populated (27/43) x100 -> %
+- [x] `totalbilgewatertankcontentofmax` (data: FillingRatioBilgeTanks -> scale)
+- [x] `totalsludgetankcontentofmax` (data: FillingRatioSludgeTanks -> scale)
 - [x] `totalsludgetankrobcubm` (data: SludgeRob -> auto)
 
 **WEATHER**
@@ -431,7 +431,7 @@ Unmapped reason categories: **A** = wireable now (data present) | **B** = column
 
 **IGS / HEATING / CLEANING INFORMATION**
 
-- [ ] `igsrunninghours` [decimal] - **A**: InertGasGeneratorOperatingHours populated (5/43, in port) -> hrs
+- [x] `igsrunninghours` (data: InertGasGeneratorOperatingHours -> seconds_to_hours)
 - [ ] `hourscargotankheatingmaintained` [decimal] - **C**: cargo-tank op; crew-entered
 - [ ] `numberoftanksheatingmaintained` [integer] - **C**: cargo-tank op; crew-entered
 - [ ] `hourscargotankheatingincreased` [decimal] - **C**: cargo-tank op; crew-entered
@@ -441,8 +441,8 @@ Unmapped reason categories: **A** = wireable now (data present) | **B** = column
 
 **SHORE-SIDE ELECTRICITY (AT BERTH)**
 
-- [ ] `shoreelectricitykwhrs` [decimal] - **B**: ShorePowerWork exists, empty (only on shore power in port)
-- [ ] `shoreelectricityrunninghrs` [decimal] - **B**: ShorePowerDuration exists, empty (only on shore power)
+- [x] `shoreelectricitykwhrs` (data: ShorePowerWork -> divide)
+- [x] `shoreelectricityrunninghrs` (data: ShorePowerDuration -> seconds_to_hours)
 
 **MASTER'S NAME**
 

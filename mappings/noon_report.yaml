@@ -30,6 +30,12 @@ fields:
   refugeportcall: {const: "No"}
   stsoperation: {const: "No"}
 
+  portetd:
+    source: EtdEts
+    transform: iso_datetime
+    verify: true
+    note: "Estimated Time of Departure. Column exists; empty in the sample window."
+
 tables:
   # Bunker ROB by fuel grade. Two form tables — one for At Sea, one for In Port
   # — gated on the report location so only the relevant one is populated.

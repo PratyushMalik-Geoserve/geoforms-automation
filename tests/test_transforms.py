@@ -33,6 +33,31 @@ def test_weather_units():
     assert t.pa_to_mbar(101600.0) == "1016.0"
 
 
+def test_product_and_percent():
+    assert t.product([0.5, 100], precision=0) == "50"
+    assert t.product([2, 3, 4]) == "24"
+    assert t.product([2, None]) is None
+    assert t.extract_percent("ME1 : 32%") == "32"
+    assert t.extract_percent("no pct 5 here") == "5"     # fallback: last number
+    assert t.extract_percent("") is None
+
+
+ENGINES = [
+    {"EngineKey": "...Part.AE_AE1", "RunningHours": 31320.0, "AveragePower": 806000.0},
+    {"EngineKey": "...Part.AE_AE2", "RunningHours": None, "AveragePower": None},
+    {"EngineKey": "...Part.ME_ME1", "RunningHours": 31320.0, "AveragePower": 5210000.0},
+]
+
+
+def test_engine_transforms():
+    assert t.engine_hours(ENGINES, engine="AE_AE1") == "8.70"          # 31320 s -> h
+    assert t.engine_kwh(ENGINES, engine="AE_AE1", precision=1) == "7012.2"  # W*s/3.6e6
+    assert t.engine_hours(ENGINES, engine="AE_AE2") is None            # idle -> None
+    assert t.engine_power_kw(ENGINES, engine="ME_ME1") == "5210.0"
+    assert t.ae_load_kw(ENGINES) == "806.0"                            # sum of A/E kW
+    assert t.engine_hours([], engine="AE_AE1") is None
+
+
 def test_sum_and_maps():
     assert t.sum_values([1.0, 2.0, None, 0.0]) == "3.00"
     assert t.sum_values([None, None]) is None

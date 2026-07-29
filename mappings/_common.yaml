@@ -100,9 +100,39 @@ fields:
     precision: 1
     verify: true
     note: "Watts -> kW. Confirm MePower units."
-  # meoutput (ME Output %): no clean source in the extract. MeLoad reads like
-  # 'ME1 : 32%' (engine id + load), so extract_int would wrongly yield 1. Left
-  # unmapped — bind to a real ME-output column if your extract has one.
+  meoutput:
+    source: MeLoad
+    transform: extract_percent
+    verify: true
+    note: "'ME1 : 32%' -> 32 (percent parsed out of the ME load string)."
+  cpspeed:
+    source: IntendedSpeedNext24Hrs
+    transform: round
+    precision: 2
+    verify: true
+    note: "Ordered/intended speed. Matches voyages.SpeedOrders[].Speed in the sample; bind to that if you need the exact CP order."
+  mainenginerevs:
+    source: [MeAverageRotationalSpeed, SteamingTime]
+    transform: product
+    precision: 0
+    verify: true
+    note: "Total revs = avg rev/s * steaming seconds (0.867 * 31320 ~= 27144). Confirm the field's intent."
+  # A/E generators from the raw event's per-engine records (eventdata). AE_AE1..4
+  # map to Generator 1..4; idle engines come out blank. kWh = power(W)*hours.
+  generatorone:      {source: EngineOperations, table: eventdata, transform: engine_hours, engine: "AE_AE1", verify: true}
+  generatoronekwhrs: {source: EngineOperations, table: eventdata, transform: engine_kwh,   engine: "AE_AE1", verify: true}
+  generatortwo:      {source: EngineOperations, table: eventdata, transform: engine_hours, engine: "AE_AE2", verify: true}
+  generatortwokwhrs: {source: EngineOperations, table: eventdata, transform: engine_kwh,   engine: "AE_AE2", verify: true}
+  generatorthree:      {source: EngineOperations, table: eventdata, transform: engine_hours, engine: "AE_AE3", verify: true}
+  generatorthreekwhrs: {source: EngineOperations, table: eventdata, transform: engine_kwh,   engine: "AE_AE3", verify: true}
+  generatorfour:      {source: EngineOperations, table: eventdata, transform: engine_hours, engine: "AE_AE4", verify: true}
+  generatorfourkwhrs: {source: EngineOperations, table: eventdata, transform: engine_kwh,   engine: "AE_AE4", verify: true}
+  avgcargotemp:
+    source: AverageCargoTemperature
+    transform: round
+    precision: 1
+    verify: true
+    note: "Column exists; empty in the sample window (fills when the extract carries it)."
   heading:
     source: GeneralCourse
     transform: radians_to_degrees
@@ -123,12 +153,32 @@ fields:
     verify: true
     note: "Empty in sample; DWT is usually a vessel constant."
 
-  # ---- TECHNICAL PARAMETERS (lube oils / sludge available in the extract) --
+  # ---- TECHNICAL PARAMETERS (lube oils / sludge / bilge from the extract) --
   robhightbncylinderoilltr: {source: MeCylinderOilHSRob, verify: true}
   roblowtbncylinderoilltr:  {source: MeCylinderOilLSRob, verify: true}
   robmecrankcaseluboil:     {source: MeCirculatingOilRob, verify: true}
   robaeluboilltr:           {source: AeCirculatingOilRob, verify: true}
   totalsludgetankrobcubm:   {source: SludgeRob, verify: true, note: "kg? m3? Confirm unit."}
+  aeseaload:
+    source: EngineOperations
+    table: eventdata
+    transform: ae_load_kw
+    verify: true
+    note: "Total running A/E power (eventdata) in kW. Confirm this is the intended A/E sea load."
+  totalbilgewatertankcontentofmax:
+    source: FillingRatioBilgeTanks
+    transform: scale
+    factor: 100
+    precision: 1
+    verify: true
+    note: "Filling ratio 0..1 -> % of max (0.266 -> 26.6)."
+  totalsludgetankcontentofmax:
+    source: FillingRatioSludgeTanks
+    transform: scale
+    factor: 100
+    precision: 1
+    verify: true
+    note: "Filling ratio 0..1 -> % of max."
   # The following are engine-room gauge readings, typically crew-entered and
   # absent from the silver extract. Uncomment + bind if your extract has them:
   # metorque: MeTorque
@@ -190,6 +240,27 @@ fields:
     precision: 2
     note: "Sum of the fresh-water consumption categories."
   slopsrob: {source: SlopRob, transform: round, precision: 2, verify: true}
+
+  # ---- IGS / HEATING / CLEANING ------------------------------------------
+  igsrunninghours:
+    source: InertGasGeneratorOperatingHours
+    transform: seconds_to_hours
+    verify: true
+    note: "seconds -> hours (populated in port). Tank heating/cleaning hours+counts stay crew-entered."
+
+  # ---- SHORE-SIDE ELECTRICITY (AT BERTH) — noon & departure forms ---------
+  shoreelectricitykwhrs:
+    source: ShorePowerWork
+    transform: divide
+    by: 3600000
+    precision: 1
+    verify: true
+    note: "Assumed Joules -> kWh (/3.6e6), like MeWork. Empty in the sample; confirm units. Use identity if already kWh."
+  shoreelectricityrunninghrs:
+    source: ShorePowerDuration
+    transform: seconds_to_hours
+    verify: true
+    note: "seconds -> hours. Empty in the sample (only on shore power in port)."
 
   # ---- MASTER'S NAME ------------------------------------------------------
   # Filled from the officers extract (Rank == Master) when present, else from

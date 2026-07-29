@@ -62,7 +62,7 @@ def _to_float(value: Any) -> float | None:
         return None
 
 
-def _fmt_number(x: float, precision: int | None) -> str | float:
+def _fmt_number(x: float, precision: int | None) -> str:
     """Format a number the way the form stores it: a plain string, trimmed of a
     pointless trailing '.0', respecting an optional fixed precision."""
     if precision is not None:
@@ -187,6 +187,86 @@ def subtract(value: Any, precision: int | None = 2, **_) -> str | None:
     if a is None or b is None:
         return None
     return _fmt_number(a - b, precision)
+
+
+@register("product")
+def product(value: Any, precision: int | None = None, **_) -> str | None:
+    """Multiply a list of source columns. e.g. rev/s * seconds -> total revs.
+    Any missing part -> None."""
+    if not isinstance(value, (list, tuple)):
+        value = [value]
+    r = 1.0
+    seen = False
+    for v in value:
+        n = _to_float(v)
+        if n is None:
+            return None
+        r *= n
+        seen = True
+    return _fmt_number(r, precision) if seen else None
+
+
+@register("extract_percent")
+def extract_percent(value: Any, **_) -> str | None:
+    """Number before a '%'. 'ME1 : 32%' -> '32'. Falls back to the last number."""
+    if is_empty(value):
+        return None
+    s = str(value)
+    m = re.search(r"(\d+(?:\.\d+)?)\s*%", s)
+    if m:
+        return m.group(1)
+    nums = re.findall(r"\d+(?:\.\d+)?", s)
+    return nums[-1] if nums else None
+
+
+# --- eventdata EngineOperations helpers (per-engine RunningHours / AveragePower) ---
+def _find_engine(engines: Any, key: str | None):
+    if not isinstance(engines, (list, tuple)) or not key:
+        return None
+    for e in engines:
+        if isinstance(e, dict) and key.lower() in str(e.get("EngineKey", "")).lower():
+            return e
+    return None
+
+
+@register("engine_hours")
+def engine_hours(value: Any, engine: str | None = None, precision: int | None = 2, **_) -> str | None:
+    """RunningHours (seconds) of the engine whose EngineKey contains `engine`
+    (e.g. 'AE_AE1') -> hours."""
+    e = _find_engine(value, engine)
+    return None if not e else seconds_to_hours(e.get("RunningHours"), precision=precision)
+
+
+@register("engine_kwh")
+def engine_kwh(value: Any, engine: str | None = None, precision: int | None = 1, **_) -> str | None:
+    """AveragePower (W) * RunningHours (s) / 3.6e6 -> kWh for the named engine."""
+    e = _find_engine(value, engine)
+    if not e:
+        return None
+    p, h = _to_float(e.get("AveragePower")), _to_float(e.get("RunningHours"))
+    return None if (p is None or h is None) else _fmt_number(p * h / 3.6e6, precision)
+
+
+@register("engine_power_kw")
+def engine_power_kw(value: Any, engine: str | None = None, precision: int | None = 1, **_) -> str | None:
+    """AveragePower (W) -> kW for the named engine."""
+    e = _find_engine(value, engine)
+    return None if not e else divide(e.get("AveragePower"), by=1000.0, precision=precision)
+
+
+@register("ae_load_kw")
+def ae_load_kw(value: Any, precision: int | None = 1, **_) -> str | None:
+    """Total AveragePower (W) of all A/E engines (EngineKey contains 'AE_') -> kW."""
+    if not isinstance(value, (list, tuple)):
+        return None
+    total, found = 0.0, False
+    for e in value:
+        if isinstance(e, dict) and "ae_" in str(e.get("EngineKey", "")).lower():
+            p = _to_float(e.get("AveragePower"))
+            if p is not None:
+                total += p
+                found = True
+    return _fmt_number(total / 1000.0, precision) if found else None
 
 
 @register("radians_to_degrees")

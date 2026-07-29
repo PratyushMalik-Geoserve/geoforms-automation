@@ -146,7 +146,9 @@ def trace_fields(spec: FormSpec, mapping: ReportMapping, row: dict,
     eventdata = load_event_data_for_row(store, row)
     for name, fm in mapping.fields.items():
         fspec = spec.fields.get(name)
-        ftype = fspec.type if fspec else "text"
+        if fspec is None:
+            continue  # mapping entry not applicable to this form
+        ftype = fspec.type
         if fm.has_const:
             source_desc, raw = "(const)", fm.const
         else:
@@ -241,7 +243,11 @@ def build_form_object(
     filled = 0
     for name, fm in mapping.fields.items():
         fspec = spec.fields.get(name)
-        ftype = fspec.type if fspec else "text"
+        if fspec is None:
+            # Shared (_common) mapping entry for a field this particular form
+            # doesn't have — don't inject it into this form's object.
+            continue
+        ftype = fspec.type
         try:
             val = _resolve_value(fm, ftype, row, store, vessel.ship_id, eventdata)
         except Exception as e:  # a bad transform shouldn't kill the whole run

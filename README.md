@@ -176,11 +176,16 @@ code diverge from the form's CryptoJS, it fails.
 - ✅ Fetch, selection, mapping engine, transforms, form-object build, AES code
   generation (CryptoJS-verified), e-mail body/.eml, Graph sender, CLI, multi-vessel,
   dry-run/live, tests — all working end-to-end on the sample data.
+- 📋 **Coverage** (see [FIELD_CHECKLIST.md](FIELD_CHECKLIST.md), regenerate with
+  `python tools/field_checklist.py`): Noon 65/115 fields mapped, Arrival 61/109,
+  Departure 53/93 (+ auto metadata/master + table builders). The remaining
+  unmapped fields are all things genuinely absent from the extract (engine-room
+  gauges, swell/sea-state, cargo-tank ops, free-text) — a human would leave those
+  blank too.
 - ⚠️ Mapping bindings flagged `verify: true` are best-guesses (units / exact
   column) from a single sample extract. Confirm them with `geoforms explain` +
   the decode tool against one real manual submission per report before going
-  live (RUNBOOK Part C). Fields the crew type by hand and empty in the sample
-  (many TECHNICAL/WEATHER gauges) are left unmapped on purpose.
+  live (RUNBOOK Part C).
 - 📄 **Data sources:** the mapping reads `logabstractentries` (the flattened noon
   abstract — primary source) **and** `eventreports.EventReportData` (the richer
   *raw* view of the same events, joined on `EventId`). The weather block

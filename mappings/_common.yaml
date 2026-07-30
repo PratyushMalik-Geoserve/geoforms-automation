@@ -31,8 +31,11 @@ fields:
     transform: extract_digits
     verify: true
     note: "'02762CPZ-2' -> '02762' (leading zero KEPT). Confirm the voyage-number convention."
-  latitude: {source: Latitude, transform: decimal_deg_to_lat}
-  longitude: {source: Longitude, transform: decimal_deg_to_lon}
+  # NOTE: logabstractentries Latitude/Longitude are in RADIANS (verified against
+  # the analyst Excel: -0.40386918 rad -> 23° 08.40' S). Output is degrees +
+  # decimal minutes to match the Excel; pass style: dms for DD MM' SS" instead.
+  latitude: {source: Latitude, transform: radians_to_lat}
+  longitude: {source: Longitude, transform: radians_to_lon}
   vesselcondition:
     source: VoyageStage
     transform: map_values

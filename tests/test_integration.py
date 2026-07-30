@@ -20,17 +20,18 @@ pytestmark = pytest.mark.skipif(not _have_assets, reason="EAGLE PASSOS assets no
 def test_noon_dry_run_builds_valid_code():
     from geoforms.pipeline import run_report
 
-    r = run_report("eagle_passos", "noon", "2026-07-13", do_fetch=False, dry_run=True)
+    # NoonPort report — verified against the analyst Excel (23° 00.60' S).
+    r = run_report("eagle_passos", "noon", "2025-12-02", do_fetch=False, dry_run=True)
     assert r.ok, r.message
     assert r.recipient == "forms@geoserves.com"
     assert "Noon Report" in r.subject
-    # the code must decrypt back to a dict carrying the vessel identity + a value
     obj = codegen.decrypt_form_object(r.code)
     assert obj["imo"] == "9858589"
     assert obj["vesselName"] == "EAGLE PASSOS"
-    assert obj["location"] == "At Sea"
-    assert obj["latitude"] == "00 24' 33\" S"
-    assert isinstance(obj.get("atseabunkerrobdetails"), list)
+    assert obj["location"] == "In Port"          # NoonPort -> In Port
+    # Latitude/Longitude are RADIANS in the source; converted to deg-decimal-min.
+    assert obj["latitude"] == "23° 00.60' S"
+    assert obj["longitude"] == "044° 19.20' W"
 
 
 def test_selection_missing_date_is_graceful():

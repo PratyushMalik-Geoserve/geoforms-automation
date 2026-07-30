@@ -7,7 +7,9 @@ meta:
   report: departure
   form_id: DepartureNoticeForm
   source_table: logabstractentries
-  event_types: [Departure, BeginOfSeaPassage]
+  # Per the EventType->Geoforms map: BeginOfSeaPassage IS the Departure report.
+  # (csv 'Departure' = 'Shifting from Last Berth to Sea' = an EVENT, not a trigger.)
+  event_types: [BeginOfSeaPassage]
 
 include: _common
 

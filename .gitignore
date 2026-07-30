@@ -43,3 +43,7 @@ env/
 Thumbs.db
 .DS_Store
 *.log
+
+# Raw all-vessel extracts staged for local evaluation (huge)
+data/**/_raw/
+*.xlsx

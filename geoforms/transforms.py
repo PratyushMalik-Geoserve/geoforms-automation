@@ -325,6 +325,41 @@ def decimal_deg_to_lon(value: Any, **_) -> str | None:
     return f"{d:03d} {m:02d}' {s:02d}\" {hemi}"
 
 
+# --- Position from RADIANS (the logabstractentries Latitude/Longitude unit) ---
+# Verified against the analyst Excel: -0.40386918 rad -> 23° 08.40' S.
+# Default output is degrees + decimal minutes ("DD° MM.MM' N/S"), matching the
+# Excel. Set style="dms" for the HTML form's "DD MM' SS\"" instead.
+def _rad_to_dm(value: Any, deg_width: int, pos: str, neg: str, style: str) -> str | None:
+    x = _to_float(value)
+    if x is None:
+        return None
+    deg = math.degrees(x)
+    hemi = pos if deg >= 0 else neg
+    a = abs(deg)
+    d = int(a)
+    if style == "dms":
+        m_full = (a - d) * 60
+        m = int(m_full)
+        s = round((m_full - m) * 60)
+        if s == 60:
+            s, m = 0, m + 1
+        if m == 60:
+            m, d = 0, d + 1
+        return f"{d:0{deg_width}d} {m:02d}' {s:02d}\" {hemi}"
+    m = (a - d) * 60
+    return f"{d:0{deg_width}d}° {m:05.2f}' {hemi}"
+
+
+@register("radians_to_lat")
+def radians_to_lat(value: Any, style: str = "dm", **_) -> str | None:
+    return _rad_to_dm(value, 2, "N", "S", style)
+
+
+@register("radians_to_lon")
+def radians_to_lon(value: Any, style: str = "dm", **_) -> str | None:
+    return _rad_to_dm(value, 3, "E", "W", style)
+
+
 # --------------------------------------------------------------------------- #
 # Booleans / lookups / text
 # --------------------------------------------------------------------------- #

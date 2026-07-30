@@ -12,14 +12,17 @@ meta:
 include: _common
 
 fields:
-  # Location drives which conditional sections the form shows.
+  # Location from the report's EventType (point 5): NoonSea -> At Sea;
+  # NoonPort / NoonRiver / NoonStoppage -> In Port.
   location:
-    source: SystemCondition
+    source: EventType
     transform: map_values
-    values: {Sea: "At Sea", Port: "In Port", River: "At Sea", Anchor: "In Port"}
-    default: "At Sea"
-    verify: true
-    note: "From SystemCondition (Sea/Port). River/Anchor mapped heuristically."
+    values:
+      NoonSea: "At Sea"
+      NoonPort: "In Port"
+      NoonRiver: "In Port"
+      NoonStoppage: "In Port"
+    note: "Derived from EventType."
   reporttime:
     source: [LocalTime, UniversalTimeCoordinated]
     transform: iso_datetime_from_local_utc

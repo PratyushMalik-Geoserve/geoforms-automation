@@ -80,9 +80,13 @@ fields:
     transform: seconds_to_hours
     note: "seconds -> hours (form defines this as ME hrs minus event hrs)."
   reportedspeed:
-    source: AverageSpeedSinceLastReport
-    transform: round
+    source: [DistanceOverGround, DurationSinceLastReport]
+    transform: speed_from_m_s
     precision: 2
+    note: "Observed speed = obs distance / duration (matches Excel Obs Speed 3.448)."
+  watertype:
+    const: "Salt"
+    note: "Sea water by default (matches Excel). Override if your data distinguishes."
   averagerpm:
     source: MeAverageRotationalSpeed
     transform: scale

@@ -206,6 +206,18 @@ def product(value: Any, precision: int | None = None, **_) -> str | None:
     return _fmt_number(r, precision) if seen else None
 
 
+@register("speed_from_m_s")
+def speed_from_m_s(value: Any, precision: int | None = 2, **_) -> str | None:
+    """Observed speed in knots from [distance_metres, duration_seconds].
+    (m/1852) / (s/3600) = m/s * 1.94384. Matches the Excel 'Obs Speed'."""
+    if not isinstance(value, (list, tuple)) or len(value) < 2:
+        return None
+    dist, dur = _to_float(value[0]), _to_float(value[1])
+    if dist is None or not dur:
+        return None
+    return _fmt_number((dist / dur) * 3600.0 / NM_IN_METRES, precision)
+
+
 @register("extract_percent")
 def extract_percent(value: Any, **_) -> str | None:
     """Number before a '%'. 'ME1 : 32%' -> '32'. Falls back to the last number."""

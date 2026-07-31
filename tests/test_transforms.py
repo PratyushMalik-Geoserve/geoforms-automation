@@ -80,6 +80,14 @@ def test_datetime_local_offset():
     assert out2 == "2026-07-13T17:30:00+05:30"
 
 
+def test_speed_from_m_s():
+    # 18520 m over 10440 s -> 3.45 kn (Excel Obs Speed 3.448)
+    assert t.speed_from_m_s([18520.0, 10440.0]) == "3.45"
+    assert t.speed_from_m_s([173162.0, 30600.0]) == "11.00"
+    assert t.speed_from_m_s([100.0, 0]) is None          # no duration
+    assert t.speed_from_m_s([None, 3600]) is None
+
+
 def test_null_safety():
     for fn in (t.kg_to_mt, t.meters_to_nm, t.decimal_deg_to_lat, t.to_decimal,
                t.radians_to_degrees, t.extract_int, t.bool_to_yesno):

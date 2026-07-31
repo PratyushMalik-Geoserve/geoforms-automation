@@ -73,6 +73,7 @@ class ReportAggregate:
     coverage_end: datetime | None
     fuels: list[FuelLine]              # report totals per fuel
     events: list[EventLine]
+    offset_min: int = 0                # tz offset (LocalTime - UTC) in minutes
 
 
 # --------------------------------------------------------------------------- #
@@ -213,4 +214,102 @@ def aggregate_report(report_row: dict, all_rows: list[dict],
                                      _prorate(fl.consumption, frac)))
         events.append(ev)
 
-    return ReportAggregate(report_row, prev_report, cov_start, cov_end, fuels, events)
+    return ReportAggregate(report_row, prev_report, cov_start, cov_end, fuels, events,
+                           offset_min=_offset_min(report_row))
+
+
+# --------------------------------------------------------------------------- #
+# Serialize the aggregate into the HTML form's bunker-ROB + event-ROB tables.
+# --------------------------------------------------------------------------- #
+def _fmt(x: float | None) -> str | None:
+    if x is None:
+        return None
+    return f"{x:.2f}"
+
+
+def _fmt_dt(dt: datetime | None, off: int) -> str | None:
+    return dt.strftime("%Y-%m-%dT%H:%M:%S") + T._offset_str(off) if dt else None
+
+
+def _bunker_rows(agg: ReportAggregate) -> list[dict]:
+    rows = []
+    for f in agg.fuels:
+        row = {"fuelType": f.fuel_type}
+        if f.rob_start is not None:
+            row["robstart"] = _fmt(f.rob_start)
+        if f.rob_end is not None:
+            row["remaining"] = _fmt(f.rob_end)
+        for use, v in f.uses.items():
+            if v:
+                row[use] = _fmt(v)
+        if f.uses.get("propulsion"):
+            row["mainEngineConsumption"] = _fmt(f.uses["propulsion"])
+        if f.uses.get("generator"):
+            row["auxEngineConsumption"] = _fmt(f.uses["generator"])
+        if f.consumption:
+            row["consumption"] = _fmt(f.consumption)
+        rows.append(row)
+    return rows
+
+
+def _event_rows(agg: ReportAggregate) -> list[dict]:
+    off = agg.offset_min
+    out = []
+    for e in agg.events:
+        obj = {
+            "gsatseaeventtypes": e.name,
+            "startTime": _fmt_dt(e.start_dt, off),
+            "endTime": _fmt_dt(e.end_dt, off),
+        }
+        if e.obs_distance:
+            obj["observeddistance"] = _fmt(e.obs_distance)
+        if e.start_lat:
+            obj["startlatitude"] = e.start_lat
+        if e.start_lon:
+            obj["startlongitude"] = e.start_lon
+        if e.end_lat:
+            obj["endlatitude"] = e.end_lat
+        if e.end_lon:
+            obj["endlongitude"] = e.end_lon
+        sub = []
+        for f in e.fuels:
+            fr = {"fuelType": f.fuel_type}
+            for use, v in f.uses.items():
+                if v:
+                    fr[use] = _fmt(v)
+            if f.consumption:
+                fr["consumption"] = _fmt(f.consumption)
+            if len(fr) > 1:
+                sub.append(fr)
+        if sub:
+            obj["gsatseaeventtypesbunkerrobdetails"] = sub
+        out.append({k: v for k, v in obj.items() if v is not None})
+    return out
+
+
+def to_form_tables(agg: ReportAggregate, table_names: set[str], location: str) -> dict[str, list]:
+    """Return {form_table_field: rows} for the bunker-ROB and event-ROB tables
+    that exist in this form, choosing the at-sea vs in-port variant by location."""
+    out: dict[str, list] = {}
+    at_sea = location == "At Sea"
+
+    def pick(atsea_name: str, inport_name: str) -> str | None:
+        if atsea_name in table_names and inport_name in table_names:
+            return atsea_name if at_sea else inport_name
+        if atsea_name in table_names:
+            return atsea_name
+        if inport_name in table_names:
+            return inport_name
+        return None
+
+    bunker = pick("atseabunkerrobdetails", "inportbunkerrobdetails")
+    if bunker:
+        rows = _bunker_rows(agg)
+        if rows:
+            out[bunker] = rows
+    event = pick("atseaeventrobdetails", "inporteventrobdetails")
+    if event:
+        rows = _event_rows(agg)
+        if rows:
+            out[event] = rows
+    return out

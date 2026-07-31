@@ -15,7 +15,9 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import classification as C
 from . import transforms as T
+from .aggregate import aggregate_report, to_form_tables
 from .config import VesselConfig
 from .datastore import Datastore
 from .eventdata import get_path, load_event_data_for_row
@@ -285,6 +287,17 @@ def build_form_object(
         if rows:
             fo[tname] = rows
             tables_filled[tname] = len(rows)
+
+    # 4b. Event proration -> bunker-ROB + event-ROB tables (point 10).
+    if mapping.source_table == "logabstractentries" and C.is_report(row.get("EventType", "")):
+        try:
+            agg = aggregate_report(row, store.rows(mapping.source_table))
+            table_names = {n for n, f in spec.fields.items() if f.is_table}
+            for tname, rows in to_form_tables(agg, table_names, fo.get("location", "")).items():
+                fo[tname] = rows
+                tables_filled[tname] = len(rows)
+        except Exception as e:
+            warnings.append(f"proration/aggregate: {e}")
 
     # 5. which form fields ended up with no value (informational).
     unmapped = [n for n, f in spec.fields.items()

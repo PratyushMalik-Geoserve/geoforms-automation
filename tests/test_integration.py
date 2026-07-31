@@ -29,9 +29,10 @@ def test_noon_dry_run_builds_valid_code():
     assert obj["imo"] == "9858589"
     assert obj["vesselName"] == "EAGLE PASSOS"
     assert obj["location"] == "In Port"          # NoonPort -> In Port
-    # Latitude/Longitude are RADIANS in the source; converted to deg-decimal-min.
-    assert obj["latitude"] == "23° 00.60' S"
-    assert obj["longitude"] == "044° 19.20' W"
+    # Latitude/Longitude are RADIANS in the source; emitted as the HTML form's
+    # DD MM' SS" (23° 00.60' == 23 00' 36").
+    assert obj["latitude"] == "23 00' 36\" S"
+    assert obj["longitude"] == "044 19' 12\" W"
 
 
 def test_selection_missing_date_is_graceful():

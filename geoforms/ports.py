@@ -1,11 +1,12 @@
 """Resolve UNLOCODE -> port name via the GeoPerform prod SQL Server (point 6).
 
-Credentials come from .env (SQL_SERVER / SQL_DATABASE / SQL_USERNAME /
-SQL_PASSWORD / SQL_DRIVER, and optional SQL_PORTS_TABLE / _CODE_COLUMN /
-_NAME_COLUMN). Results are cached to state/ports_cache.json so we hit the DB at
-most once per code.
+Uses **pymssql** — a pure-Python driver (FreeTDS is bundled in the wheels), so
+there is NO dependency on a system ODBC driver on either Linux or Windows
+servers. Credentials come from .env (SQL_SERVER / SQL_DATABASE / SQL_USERNAME /
+SQL_PASSWORD / SQL_PORT, and optional SQL_PORTS_TABLE / _CODE_COLUMN /
+_NAME_COLUMN). Results are cached to state/ports_cache.json.
 
-Everything degrades gracefully: if pyodbc isn't installed, the creds are unset,
+Everything degrades gracefully: if pymssql isn't installed, the creds are unset,
 or a lookup fails, we fall back to the caller-supplied name (PortName) or the
 raw UNLOCODE. So the pipeline always runs, with or without the DB.
 """
@@ -42,15 +43,17 @@ class PortResolver:
         if not (server and database and user and pwd) or server.startswith("your-"):
             return None
         try:
-            import pyodbc  # optional dependency
+            import pymssql  # pure-Python driver, no system ODBC needed
         except ImportError:
             return None
-        driver = env("SQL_DRIVER", "ODBC Driver 17 for SQL Server")
         try:
-            self._conn = pyodbc.connect(
-                f"DRIVER={{{driver}}};SERVER={server};DATABASE={database};"
-                f"UID={user};PWD={pwd};Encrypt=yes;TrustServerCertificate=yes;",
-                timeout=10,
+            port = int(env("SQL_PORT", "1433") or "1433")
+        except ValueError:
+            port = 1433
+        try:
+            self._conn = pymssql.connect(
+                server=server, user=user, password=pwd, database=database,
+                port=port, login_timeout=10, timeout=15,
             )
         except Exception:
             self._conn = None
@@ -65,7 +68,7 @@ class PortResolver:
         name_col = env("SQL_PORTS_NAME_COLUMN", "name")
         try:
             cur = conn.cursor()
-            cur.execute(f"SELECT TOP 1 [{name_col}] FROM [{table}] WHERE [{code_col}] = ?", code)
+            cur.execute(f"SELECT TOP 1 [{name_col}] FROM [{table}] WHERE [{code_col}] = %s", (code,))
             row = cur.fetchone()
             return str(row[0]) if row and row[0] is not None else None
         except Exception:

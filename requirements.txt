@@ -16,3 +16,7 @@ cryptography>=42.0        # AES-128-CBC, matches the form's CryptoJS byte-for-by
 # --- Email (Microsoft Graph, app-only) ---
 msal>=1.28                # Azure AD app-only (client-credentials) token acquisition
 requests>=2.31            # Graph REST calls
+
+# --- Port lookup (SQL Server, no system ODBC driver required) ---
+pymssql>=2.2              # pure-Python SQL Server driver (FreeTDS bundled in wheels)
+openpyxl>=3.1             # read the analyst calibration Excel

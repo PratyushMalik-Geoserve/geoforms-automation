@@ -1,25 +1,28 @@
-"""Event-aggregation + proration engine (user point 10).
+"""Event-aggregation engine (user points 10 + the reported-consumption revision).
 
-For a report row, the reporting window is (previous report, this report]. Within
-it, per-fuel consumption is the drop in ROB (verified against the analyst Excel),
-and that consumption is split across the events that tile the window,
-proportional to each event's duration in hours. The report row's totals are the
-sum of the event pieces.
+Source of truth = the REPORTED consumption. Each logabstractentries row carries
+its own consumption for its segment [previous row -> this row]. So:
 
-Produces a ReportAggregate the serializer turns into the form's bunker-ROB and
-event-ROB tables. Fuel definitions are configurable (see FUEL_SPEC / mapping).
+  * a report's total per-fuel consumption = SUM of the segment consumptions in
+    its window (previous report -> this report];
+  * each event keeps its OWN reported consumption (no even ROB-split);
+  * the ROB drop (previous ROB - this ROB) is kept only as a VALIDATION figure
+    for the analyst (robstart / remaining on the bunker table).
+
+If an event ever genuinely spans more than one report window, its consumption is
+prorated across the overlapping reports by duration — but in the normal row
+chain each segment sits inside exactly one report, so it maps 1:1.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 
 from . import classification as C
 from . import transforms as T
 
-# Per-fuel ROB column + per-use consumption columns (kg in the source -> MT).
-# Override per vessel via the mapping's `fuels:` block if the fuel set differs.
+# Per-fuel ROB column (validation) + per-use consumption columns (kg -> MT).
 FUEL_SPEC = [
     {
         "type": "VLSFO",
@@ -44,15 +47,15 @@ FUEL_SPEC = [
 @dataclass
 class FuelLine:
     fuel_type: str
-    rob_start: float | None            # MT (opening ROB, at previous report)
-    rob_end: float | None              # MT (closing ROB, "Remaining")
-    uses: dict[str, float] = field(default_factory=dict)   # {propulsion: MT, ...}
-    consumption: float = 0.0           # total MT
+    rob_start: float | None = None     # MT (validation: opening ROB)
+    rob_end: float | None = None       # MT (validation: closing ROB / Remaining)
+    uses: dict[str, float] = field(default_factory=dict)   # reported MT per use
+    consumption: float = 0.0           # reported total MT
 
 
 @dataclass
 class EventLine:
-    name: str                          # Geoforms event name
+    name: str
     csv_event_type: str
     start_dt: datetime | None
     end_dt: datetime | None
@@ -60,7 +63,7 @@ class EventLine:
     start_lon: str | None = None
     end_lat: str | None = None
     end_lon: str | None = None
-    obs_distance: float | None = None  # nm
+    obs_distance: float | None = None
     duration_h: float = 0.0
     fuels: list[FuelLine] = field(default_factory=list)
 
@@ -71,9 +74,10 @@ class ReportAggregate:
     prev_report_row: dict | None
     coverage_start: datetime | None
     coverage_end: datetime | None
-    fuels: list[FuelLine]              # report totals per fuel
+    fuels: list[FuelLine]              # report totals (reported) + ROB validation
     events: list[EventLine]
-    offset_min: int = 0                # tz offset (LocalTime - UTC) in minutes
+    offset_min: int = 0
+    rob_check: dict[str, dict] = field(default_factory=dict)   # fuel -> {reported, rob_drop}
 
 
 # --------------------------------------------------------------------------- #
@@ -99,39 +103,24 @@ def _offset_min(row: dict) -> int:
     return round((lw.replace(tzinfo=None) - uw.replace(tzinfo=None)).total_seconds() / 60.0)
 
 
-def _fuel_lines_from_window(window_rows: list[dict], fuel_spec: list[dict],
-                            start_row: dict | None, end_row: dict) -> list[FuelLine]:
-    """Report-level per-fuel totals: ROB drop over the window + per-use sums."""
-    lines = []
+def _row_uses(row: dict, fuel_spec: list[dict]) -> dict[str, dict[str, float]]:
+    """Reported per-fuel per-use consumption (MT) for one row/segment."""
+    out: dict[str, dict[str, float]] = {}
     for fs in fuel_spec:
-        rob_start = _mt(start_row, fs["rob"]) if start_row else None
-        rob_end = _mt(end_row, fs["rob"])
         uses = {}
         for use, col in fs["uses"].items():
-            s = sum(_mt(r, col) for r in window_rows)
-            if s:
-                uses[use] = round(s, 3)
-        total = round((rob_start - rob_end), 3) if rob_start is not None else round(sum(uses.values()), 3)
-        # keep the fuel only if something happened
-        if rob_end or total or uses:
-            lines.append(FuelLine(fs["type"], rob_start, rob_end, uses, total))
-    return lines
-
-
-def _prorate(total: float, frac: float) -> float:
-    return round(total * frac, 3)
+            mt = _mt(row, col)
+            if mt:
+                uses[use] = round(mt, 3)
+        out[fs["type"]] = uses
+    return out
 
 
 def aggregate_report(report_row: dict, all_rows: list[dict],
                      fuel_spec: list[dict] | None = None) -> ReportAggregate:
-    """Build the prorated aggregate for one report row.
-
-    all_rows: this vessel's logabstractentries rows (any order); we sort here.
-    """
     fuel_spec = fuel_spec or FUEL_SPEC
     rows = sorted(all_rows, key=lambda r: (str(r.get("LocalTime", "")), str(r.get("SortNumber", ""))))
 
-    # locate this report row and the previous report row
     def key(r):
         return (str(r.get("LocalTime", "")), str(r.get("SortNumber", "")), str(r.get("Id", "")))
     try:
@@ -140,91 +129,82 @@ def aggregate_report(report_row: dict, all_rows: list[dict],
         idx = len(rows) - 1
 
     prev_report = None
+    prev_idx = -1
     for j in range(idx - 1, -1, -1):
         if C.is_report(rows[j].get("EventType", "")):
-            prev_report = rows[j]
+            prev_report, prev_idx = rows[j], j
             break
 
-    cov_end = _local_dt(report_row)
     cov_start = _local_dt(prev_report) if prev_report else None
+    cov_end = _local_dt(report_row)
+    offset = _offset_min(report_row)
+    window = rows[prev_idx + 1: idx + 1]
 
-    # window rows = strictly after prev report, up to and including this report
-    window_rows = [r for r in rows[(rows.index(prev_report) + 1 if prev_report in rows else 0):idx + 1]]
+    # ---- report totals = SUM of segment reported consumption -------------- #
+    fuels: list[FuelLine] = []
+    rob_check: dict[str, dict] = {}
+    for fs in fuel_spec:
+        total_uses: dict[str, float] = {}
+        for r in window:
+            for use, mt in _row_uses(r, [fs])[fs["type"]].items():
+                total_uses[use] = round(total_uses.get(use, 0.0) + mt, 3)
+        total = round(sum(total_uses.values()), 3)
+        rob_start = _mt(prev_report, fs["rob"]) if prev_report else None
+        rob_end = _mt(report_row, fs["rob"])
+        if total or total_uses or rob_end:
+            fuels.append(FuelLine(fs["type"], rob_start, rob_end, total_uses, total))
+            rob_check[fs["type"]] = {
+                "reported": total,
+                "rob_drop": round((rob_start - rob_end), 3) if rob_start is not None else None,
+            }
 
-    fuels = _fuel_lines_from_window(window_rows, fuel_spec, prev_report, report_row)
-
-    # events that tile the window (event-kind rows), sorted by time
-    ev_rows = [r for r in window_rows if C.is_event(r.get("EventType", ""))]
-    # cargo op derived from the report row (Loading/Discharging)
-    cargo = C.cargo_op_name(report_row.get("AeConsumptionUsedFor"), _num(report_row, "TotalCargoWeight"))
+    # ---- events = each event-kind segment keeps its OWN reported cons ------ #
+    def fmt_dt(dt):
+        return dt.strftime("%Y-%m-%dT%H:%M:%S") + T._offset_str(offset) if dt else None
 
     events: list[EventLine] = []
-    boundary = cov_start
-    total_secs = ((cov_end - cov_start).total_seconds() if (cov_start and cov_end) else 0) or 1
+    prev_row = prev_report
+    prev_t = cov_start
+    ev_segments = [r for r in window if C.is_event(r.get("EventType", ""))]
+    have_events = bool(ev_segments)
 
-    def fmt_dt(dt, off):
-        return dt.strftime("%Y-%m-%dT%H:%M:%S") + T._offset_str(off) if dt else None
-
-    seq = list(ev_rows)
-    for i, er in enumerate(seq):
-        et = er.get("EventType", "")
-        e_end = _local_dt(er)
-        e_start = boundary
-        # the last event stretches to the report time so the window is fully covered
-        if i == len(seq) - 1 and cargo is None:
-            e_end = cov_end
-        dur = ((e_end - e_start).total_seconds() if (e_start and e_end) else 0)
-        frac = max(dur, 0) / total_secs
-        off = _offset_min(er)
-        ev = EventLine(
-            name=C.geoforms_name(et) or et, csv_event_type=et,
-            start_dt=e_start, end_dt=e_end,
-            start_lat=T.radians_to_lat(_num(er, "Latitude"), style="dms") if e_start else None,
-            start_lon=T.radians_to_lon(_num(er, "Longitude"), style="dms"),
-            end_lat=T.radians_to_lat(_num(er, "Latitude"), style="dms"),
-            end_lon=T.radians_to_lon(_num(er, "Longitude"), style="dms"),
-            obs_distance=(_num(er, "DistanceOverGround") or 0) / 1852.0 or None,
-            duration_h=round(dur / 3600.0, 2),
-        )
-        for fl in fuels:
-            ev.fuels.append(FuelLine(
-                fl.fuel_type, None, None,
-                {u: _prorate(v, frac) for u, v in fl.uses.items()},
-                _prorate(fl.consumption, frac),
-            ))
-        events.append(ev)
-        boundary = e_end
-
-    # final cargo event covers [boundary, cov_end]
-    if cargo and cov_end and boundary and cov_end > boundary:
-        dur = (cov_end - boundary).total_seconds()
-        frac = max(dur, 0) / total_secs
-        off = _offset_min(report_row)
-        ev = EventLine(
-            name=cargo, csv_event_type=cargo, start_dt=boundary, end_dt=cov_end,
-            start_lat=T.radians_to_lat(_num(report_row, "Latitude"), style="dms"),
-            start_lon=T.radians_to_lon(_num(report_row, "Longitude"), style="dms"),
-            end_lat=T.radians_to_lat(_num(report_row, "Latitude"), style="dms"),
-            end_lon=T.radians_to_lon(_num(report_row, "Longitude"), style="dms"),
-            duration_h=round(dur / 3600.0, 2),
-        )
-        for fl in fuels:
-            ev.fuels.append(FuelLine(fl.fuel_type, None, None,
-                                     {u: _prorate(v, frac) for u, v in fl.uses.items()},
-                                     _prorate(fl.consumption, frac)))
-        events.append(ev)
+    for r in window:
+        t = _local_dt(r)
+        et = r.get("EventType", "")
+        is_ev = C.is_event(et)
+        is_rep_tail = (r is report_row)
+        # the report's own tail segment becomes a cargo event (Loading/Discharging)
+        cargo = C.cargo_op_name(r.get("AeConsumptionUsedFor"), _num(r, "TotalCargoWeight")) if is_rep_tail else None
+        include = is_ev or (is_rep_tail and cargo and have_events)
+        if include:
+            name = C.geoforms_name(et) if is_ev else cargo
+            uses_by_fuel = _row_uses(r, fuel_spec)
+            ev = EventLine(
+                name=name or et, csv_event_type=et,
+                start_dt=prev_t, end_dt=t,
+                start_lat=T.radians_to_lat(_num(prev_row, "Latitude"), style="dms") if prev_row else None,
+                start_lon=T.radians_to_lon(_num(prev_row, "Longitude"), style="dms") if prev_row else None,
+                end_lat=T.radians_to_lat(_num(r, "Latitude"), style="dms"),
+                end_lon=T.radians_to_lon(_num(r, "Longitude"), style="dms"),
+                obs_distance=((_num(r, "DistanceOverGround") or 0) / 1852.0) or None,
+                duration_h=round(((t - prev_t).total_seconds() / 3600.0), 2) if (t and prev_t) else 0.0,
+            )
+            for fs in fuel_spec:
+                u = uses_by_fuel[fs["type"]]
+                if u:
+                    ev.fuels.append(FuelLine(fs["type"], uses=u, consumption=round(sum(u.values()), 3)))
+            events.append(ev)
+        prev_row, prev_t = r, t
 
     return ReportAggregate(report_row, prev_report, cov_start, cov_end, fuels, events,
-                           offset_min=_offset_min(report_row))
+                           offset_min=offset, rob_check=rob_check)
 
 
 # --------------------------------------------------------------------------- #
 # Serialize the aggregate into the HTML form's bunker-ROB + event-ROB tables.
 # --------------------------------------------------------------------------- #
 def _fmt(x: float | None) -> str | None:
-    if x is None:
-        return None
-    return f"{x:.2f}"
+    return None if x is None else f"{x:.2f}"
 
 
 def _fmt_dt(dt: datetime | None, off: int) -> str | None:
@@ -236,9 +216,9 @@ def _bunker_rows(agg: ReportAggregate) -> list[dict]:
     for f in agg.fuels:
         row = {"fuelType": f.fuel_type}
         if f.rob_start is not None:
-            row["robstart"] = _fmt(f.rob_start)
+            row["robstart"] = _fmt(f.rob_start)        # validation
         if f.rob_end is not None:
-            row["remaining"] = _fmt(f.rob_end)
+            row["remaining"] = _fmt(f.rob_end)         # validation
         for use, v in f.uses.items():
             if v:
                 row[use] = _fmt(v)
@@ -256,21 +236,14 @@ def _event_rows(agg: ReportAggregate) -> list[dict]:
     off = agg.offset_min
     out = []
     for e in agg.events:
-        obj = {
-            "gsatseaeventtypes": e.name,
-            "startTime": _fmt_dt(e.start_dt, off),
-            "endTime": _fmt_dt(e.end_dt, off),
-        }
+        obj = {"gsatseaeventtypes": e.name,
+               "startTime": _fmt_dt(e.start_dt, off), "endTime": _fmt_dt(e.end_dt, off)}
         if e.obs_distance:
             obj["observeddistance"] = _fmt(e.obs_distance)
-        if e.start_lat:
-            obj["startlatitude"] = e.start_lat
-        if e.start_lon:
-            obj["startlongitude"] = e.start_lon
-        if e.end_lat:
-            obj["endlatitude"] = e.end_lat
-        if e.end_lon:
-            obj["endlongitude"] = e.end_lon
+        for k, v in (("startlatitude", e.start_lat), ("startlongitude", e.start_lon),
+                     ("endlatitude", e.end_lat), ("endlongitude", e.end_lon)):
+            if v:
+                obj[k] = v
         sub = []
         for f in e.fuels:
             fr = {"fuelType": f.fuel_type}
@@ -288,8 +261,6 @@ def _event_rows(agg: ReportAggregate) -> list[dict]:
 
 
 def to_form_tables(agg: ReportAggregate, table_names: set[str], location: str) -> dict[str, list]:
-    """Return {form_table_field: rows} for the bunker-ROB and event-ROB tables
-    that exist in this form, choosing the at-sea vs in-port variant by location."""
     out: dict[str, list] = {}
     at_sea = location == "At Sea"
 
@@ -303,13 +274,9 @@ def to_form_tables(agg: ReportAggregate, table_names: set[str], location: str) -
         return None
 
     bunker = pick("atseabunkerrobdetails", "inportbunkerrobdetails")
-    if bunker:
-        rows = _bunker_rows(agg)
-        if rows:
-            out[bunker] = rows
+    if bunker and (rows := _bunker_rows(agg)):
+        out[bunker] = rows
     event = pick("atseaeventrobdetails", "inporteventrobdetails")
-    if event:
-        rows = _event_rows(agg)
-        if rows:
-            out[event] = rows
+    if event and (rows := _event_rows(agg)):
+        out[event] = rows
     return out

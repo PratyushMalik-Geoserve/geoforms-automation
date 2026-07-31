@@ -84,53 +84,102 @@ def run_report(
     if sel.row is None:
         return RunResult(False, vessel.key, report, tgt, f"No data: {sel.reason}")
 
-    # 4. build the form object
-    build = build_form_object(spec, mapping, sel.row, store, vessel)
-    fo = build.form_object
+    # 4-8. build + deliver
+    stem = f"{report}_{tgt}"
+    return _deliver(vessel, settings, report, sel.row, store, spec, mapping,
+                    dry_run, stem=stem, message=sel.reason,
+                    source_rows=_window_rows(store, sel.row))
 
-    # 5. the code
-    code = codegen.encrypt_form_object(fo)
 
-    # 6. the email
-    subject = emailbody.subject_for(fo, settings.email.get("subject_prefix", "Geoserve Forms"))
-    as_html = settings.email.get("body_format", "html") == "html"
-    if settings.email.get("trust_form_recipient", True):
-        recipient = spec.recipient_for(vessel.client_name)
-    else:
-        recipient = env("RECIPIENT_OVERRIDE", "") or spec.recipient_for(vessel.client_name)
+def _recipient(vessel, settings, spec) -> str:
     override = env("RECIPIENT_OVERRIDE", "")
     if override:
-        recipient = override
+        return override
+    return spec.recipient_for(vessel.client_name)
+
+
+def _window_rows(store: Datastore, report_row: dict) -> list[dict]:
+    """The report row + the event rows in its coverage window (for the analyst
+    source-row export, point 8)."""
+    from . import classification as C
+    from .aggregate import aggregate_report
+
+    try:
+        agg = aggregate_report(report_row, store.rows("logabstractentries"))
+    except Exception:
+        return [report_row]
+    rows = store.rows("logabstractentries")
+    cs = str(agg.coverage_start) if agg.coverage_start else ""
+    ce = str(report_row.get("LocalTime", ""))
+    picked = [r for r in rows
+              if (not cs or str(r.get("LocalTime", "")) > cs) and str(r.get("LocalTime", "")) <= ce
+              and (C.is_event(r.get("EventType", "")) or C.is_report(r.get("EventType", "")))]
+    return picked or [report_row]
+
+
+def _export_source(settings: Settings, vessel_key: str, stem: str, rows: list[dict]) -> str:
+    """Write the exact CSV rows used to build a report, for analyst verification."""
+    import csv as _csv
+
+    out_dir = settings.path("output_dir") / vessel_key / "source"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / f"{stem}.csv"
+    cols: list[str] = []
+    for r in rows:
+        for k in r:
+            if k not in cols:
+                cols.append(k)
+    with path.open("w", encoding="utf-8", newline="") as fh:
+        w = _csv.DictWriter(fh, fieldnames=cols)
+        w.writeheader()
+        for r in rows:
+            w.writerow({k: ("" if r.get(k) is None else r.get(k)) for k in cols})
+    return str(path)
+
+
+def _bunker_fuel_row(r: dict) -> dict:
+    """One GS Fuel Type & Quantity row from a fuels/BDN record."""
+    row = {"fuelType": r.get("TypeKey")}
+    for field_name, col in (("bdnnumber", "BdnNumber"), ("fueldensity", "Density"),
+                            ("fuelsulphurcontent", "Sulphur"), ("fuelviscosity", "Viscosity")):
+        v = r.get(col)
+        if v not in (None, "", "None"):
+            row[field_name] = str(v)
+    return {k: v for k, v in row.items() if v is not None}
+
+
+def _deliver(vessel, settings, report, report_row, store, spec, mapping, dry_run,
+             *, stem, message, extra_rows=None, source_rows=None, fuel_rows=None) -> RunResult:
+    build = build_form_object(spec, mapping, report_row, store, vessel, extra_rows=extra_rows)
+    fo = build.form_object
+    if fuel_rows and "gsfueltypeandquantity" in spec.fields:
+        fo["gsfueltypeandquantity"] = fuel_rows
+    code = codegen.encrypt_form_object(fo)
+    subject = emailbody.subject_for(fo, settings.email.get("subject_prefix", "Geoserve Forms"))
+    as_html = settings.email.get("body_format", "html") == "html"
+    recipient = _recipient(vessel, settings, spec)
     content = emailbody.dialog_content(spec, fo, code)
 
-    result = RunResult(
-        ok=True, vessel=vessel.key, report=report, target=tgt,
-        message=sel.reason, recipient=recipient, subject=subject, code=code,
-        verify_notes=build.verify_notes, warnings=build.warnings,
-    )
+    result = RunResult(ok=True, vessel=vessel.key, report=report, target=stem,
+                       message=message, recipient=recipient, subject=subject, code=code,
+                       verify_notes=build.verify_notes, warnings=build.warnings)
 
-    # 7. output artifacts (always write on dry-run; write code/json if configured)
     out_dir = settings.path("output_dir") / vessel.key
     out_dir.mkdir(parents=True, exist_ok=True)
-    stem = f"{report}_{tgt}"
-
     if dry_run:
-        eml = emailbody.build_eml(recipient, subject, content, as_html=as_html)
-        eml_path = out_dir / f"{stem}.eml"
-        eml_path.write_text(eml, encoding="utf-8")
-        result.artifacts["eml"] = str(eml_path)
+        (out_dir / f"{stem}.eml").write_text(
+            emailbody.build_eml(recipient, subject, content, as_html=as_html), encoding="utf-8")
+        result.artifacts["eml"] = str(out_dir / f"{stem}.eml")
         (out_dir / f"{stem}.code.txt").write_text(code, encoding="utf-8")
         result.artifacts["code"] = str(out_dir / f"{stem}.code.txt")
-
     if settings.runtime.get("write_debug_json", True):
-        jpath = out_dir / f"{stem}.json"
-        jpath.write_text(json.dumps(fo, indent=2, ensure_ascii=False), encoding="utf-8")
-        result.artifacts["json"] = str(jpath)
+        (out_dir / f"{stem}.json").write_text(json.dumps(fo, indent=2, ensure_ascii=False), encoding="utf-8")
+        result.artifacts["json"] = str(out_dir / f"{stem}.json")
+    if source_rows:
+        result.artifacts["source"] = _export_source(settings, vessel.key, stem, source_rows)
 
-    # 8. send (live only)
     if not dry_run:
         from .graph_mailer import GraphConfig, GraphMailer
-
         cfg = GraphConfig.from_env()
         missing = cfg.validate()
         if missing:
@@ -138,14 +187,119 @@ def run_report(
             result.message = f"Graph not configured; missing: {', '.join(missing)}"
             return result
         body = emailbody.content_to_html(content) if as_html else content
-        GraphMailer(cfg).send_mail(
-            to=recipient, subject=subject, body=body,
-            body_type="HTML" if as_html else "Text",
-        )
+        GraphMailer(cfg).send_mail(to=recipient, subject=subject, body=body,
+                                   body_type="HTML" if as_html else "Text")
         result.sent = True
-        result.message = f"{sel.reason}  ->  sent to {recipient}"
-
+        result.message = f"{message}  ->  sent to {recipient}"
     return result
+
+
+def run_new_reports(
+    vessel_key: str,
+    *,
+    do_fetch: bool = False,
+    fresh: bool = False,
+    dry_run: bool | None = None,
+    settings: Settings | None = None,
+    backfill_hours: float = 24.0,
+    limit: int | None = None,
+) -> list[RunResult]:
+    """Process EVERY new Geoforms report since the last watermark (point 7) —
+    handles multiple reports/events arriving in one trigger. Persists a watermark
+    + previous-report snapshot to state/<vessel>.json so proration works across
+    triggers."""
+    from . import classification as C
+    from .ports import get_resolver
+    from .selection import _parse_date  # noqa: F401 (kept for parity)
+    from .state import load_state, save_state
+
+    settings = settings or load_settings()
+    vessel = load_vessel(vessel_key)
+    if dry_run is None:
+        dry_run = env_bool("DRY_RUN", settings.runtime.get("dry_run", True))
+    if do_fetch:
+        fetch_vessel_data(vessel, settings, fresh=fresh)
+
+    data_dir = settings.path("data_dir") / vessel.key
+    if not data_dir.exists():
+        return [RunResult(False, vessel.key, "-", "-", f"No data folder {data_dir}.")]
+    store = Datastore.load(data_dir)
+    rows = store.rows("logabstractentries")
+
+    st = load_state(vessel_key)
+    extra = [st.last_report] if st.last_report else []
+
+    def rt(r):
+        return str(r.get("ReportingTime") or r.get("LocalTime") or "")
+
+    reports = sorted((r for r in rows if C.is_report(r.get("EventType", ""))), key=rt)
+    processed = set(st.processed_ids)
+    if st.last_reporting_time:
+        new = [r for r in reports if rt(r) > st.last_reporting_time and str(r.get("Id")) not in processed]
+    else:
+        # first run: only the most recent batch, to avoid emailing the whole history
+        maxrt = rt(reports[-1]) if reports else ""
+        cutoff = _minus_hours(maxrt, backfill_hours)
+        new = [r for r in reports if rt(r) >= cutoff]
+    if limit:
+        new = new[:limit]
+
+    results: list[RunResult] = []
+    for r in new:
+        rkey = C.report_key(r.get("EventType", "")) or "noon"
+        mapping = load_mapping(REPORT_MAPPINGS[rkey])
+        spec = load_formspec(str(vessel.form_html), mapping.form_id)
+        lt = str(r.get("LocalTime", ""))[:16].replace(":", "").replace(" ", "T")
+        stem = f"{rkey}_{lt}_{r.get('EventType','')}"
+        msg = f"{r.get('EventType')} @ {r.get('LocalTime','')[:16]} (ReportingTime {rt(r)[:19]})"
+        res = _deliver(vessel, settings, rkey, r, store, spec, mapping, dry_run,
+                       stem=stem, message=msg, extra_rows=extra,
+                       source_rows=_window_rows(store, r))
+        results.append(res)
+        if res.ok:
+            st.last_reporting_time = max(st.last_reporting_time or "", rt(r))
+            st.processed_ids.append(str(r.get("Id")))
+            st.last_report = r                       # snapshot for next trigger
+            extra = [r]
+
+    # Bunker reports from new BDN rows (fuels.BdnDateTime watermark, point 4).
+    if store.has("fuels"):
+        from itertools import groupby
+        fuels = [r for r in store.rows("fuels") if str(r.get("BdnDateTime", ""))]
+        new_bdn = sorted(
+            (r for r in fuels if not st.last_bdn_time or str(r.get("BdnDateTime", "")) > st.last_bdn_time),
+            key=lambda r: str(r.get("BdnDateTime", "")),
+        )
+        if new_bdn:
+            bmap = load_mapping(REPORT_MAPPINGS["bunker"])
+            bspec = load_formspec(str(vessel.form_html), bmap.form_id)
+            # one bunker report per BDN datetime (all fuels lifted at that time)
+            for bdt, grp in groupby(new_bdn, key=lambda r: str(r.get("BdnDateTime", ""))):
+                grp = list(grp)
+                stem = f"bunker_{bdt[:16].replace(':', '').replace(' ', 'T')}"
+                res = _deliver(vessel, settings, "bunker", grp[0], store, bspec, bmap, dry_run,
+                               stem=stem, message=f"Bunker BDN @ {bdt[:16]} ({len(grp)} fuel(s))",
+                               fuel_rows=[_bunker_fuel_row(r) for r in grp], source_rows=grp)
+                results.append(res)
+                if res.ok:
+                    st.last_bdn_time = max(st.last_bdn_time or "", bdt)
+
+    save_state(vessel_key, st)
+    get_resolver().save()
+    if not results:
+        results.append(RunResult(True, vessel.key, "-", "-",
+                                 "No new reports since last watermark."))
+    return results
+
+
+def _minus_hours(ts: str, hours: float) -> str:
+    from datetime import timedelta
+
+    from .transforms import _parse_dt
+    dt = _parse_dt(ts)
+    if dt is None:
+        return ""
+    return (dt - timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def print_result(r: RunResult) -> None:

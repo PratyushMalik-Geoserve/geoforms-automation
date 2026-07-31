@@ -209,7 +209,43 @@ path, e.g. `swellheight: {source: Weather.Swell1WaveHeight, table: eventdata}`.
 
 ---
 
-## 6. The three commands you'll actually use
+## 5b. The trigger model (`poll`) — how new reports flow
+
+The real entry point for automation is **`poll`**, which processes **every new
+report since the last run** (handles many reports/events arriving in one update):
+
+```
+python -m geoforms poll --vessel eagle_passos --fetch --dry-run
+python -m geoforms poll --vessel all --fetch --send        # live
+```
+
+How it decides what's new (points 7 & 10):
+
+- **Report triggers only.** A Geoforms *report* (`NoonSea` / `NoonPort*` = Noon,
+  `EndOfSeaPassage` = Arrival, `BeginOfSeaPassage` = Departure) triggers an email.
+  Everything else (`Arrival`, `Departure`, `Stoppage*` …) is an **event** that is
+  *folded into* a report, and never emails on its own. See `classification.py`.
+- **Watermark.** Each report's `ReportingTime` advances a watermark stored in
+  **`state/<vessel>.json`**, so the same report is never sent twice and only new
+  ones are processed. Bunker reports use a separate `BdnDateTime` watermark on the
+  fuels extract (point 4).
+- **Event proration (point 10).** For each report, consumption over the window
+  `[previous report, this report]` = the **drop in ROB**, split across the events
+  in that window **proportional to each event's duration**. This fills the form's
+  bunker-ROB (report totals) and event-ROB (per prorated event) tables. See
+  `aggregate.py`.
+- **Local state is required** because a trigger only fetches *new* rows — the
+  *previous* report (needed for the coverage window + opening ROB) is kept in
+  `state/<vessel>.json` and reused on the next trigger.
+- **Source-row export (point 8).** The exact CSV rows used for each report are
+  written to `output/<vessel>/source/<report>_<localtime>_<type>.csv` for the
+  analyst to verify.
+
+Ports: UNLOCODE → name is resolved via the GeoPerform SQL Server
+(`ports.py`, creds in `.env`), cached to `state/ports_cache.json`, and falls back
+to the CSV `PortName` when the DB is unavailable.
+
+## 6. The commands you'll actually use
 
 ```powershell
 # See the mapping result for a day (no side effects) — your main verification tool

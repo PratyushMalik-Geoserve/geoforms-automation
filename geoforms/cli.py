@@ -60,6 +60,31 @@ def cmd_run(args) -> int:
     return 1 if failures else 0
 
 
+def cmd_poll(args) -> int:
+    """Process EVERY new report since the last run (the trigger entry point).
+    Handles multiple reports/events arriving in one update; persists a watermark."""
+    from .pipeline import print_result, run_new_reports
+
+    settings = load_settings()
+    dry_run = False if args.send else (True if args.dry_run else None)
+    failures = 0
+    for vkey in _vessels_for(args.vessel):
+        try:
+            results = run_new_reports(
+                vkey, do_fetch=args.fetch, fresh=args.fresh, dry_run=dry_run,
+                settings=settings, backfill_hours=args.backfill_hours, limit=args.limit,
+            )
+            for r in results:
+                print_result(r)
+                failures += 0 if r.ok else 1
+        except Exception as e:
+            print(f"\n[FAIL] {vkey}: {e}")
+            if args.debug:
+                raise
+            failures += 1
+    return 1 if failures else 0
+
+
 def cmd_fetch(args) -> int:
     from datetime import date
 
@@ -182,6 +207,18 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--dry-run", action="store_true", help="build + write .eml, do NOT send")
     g.add_argument("--send", action="store_true", help="send via Microsoft Graph")
     r.set_defaults(func=cmd_run)
+
+    po = sub.add_parser("poll", help="process ALL new reports since the last run (trigger entry point)")
+    po.add_argument("--vessel", required=True, help="vessel key, or 'all'")
+    po.add_argument("--fetch", action="store_true", help="fetch fresh data first")
+    po.add_argument("--fresh", action="store_true", help="with --fetch, re-download")
+    po.add_argument("--backfill-hours", type=float, default=24.0,
+                    help="first run: how far back to process (default 24h)")
+    po.add_argument("--limit", type=int, help="max reports to process this run")
+    g2 = po.add_mutually_exclusive_group()
+    g2.add_argument("--dry-run", action="store_true")
+    g2.add_argument("--send", action="store_true")
+    po.set_defaults(func=cmd_poll)
 
     f = sub.add_parser("fetch", help="fetch data only")
     f.add_argument("--vessel", required=True, help="vessel key, or 'all'")

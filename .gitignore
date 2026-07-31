@@ -47,3 +47,6 @@ Thumbs.db
 # Raw all-vessel extracts staged for local evaluation (huge)
 data/**/_raw/
 *.xlsx
+
+# Local runtime state (watermarks, previous-report snapshot, ports cache)
+state/

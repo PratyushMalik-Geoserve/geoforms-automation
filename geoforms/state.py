@@ -1,0 +1,61 @@
+"""Per-vessel local state, persisted to state/<vessel>.json.
+
+Why we need it (answer to the user's question): a trigger fetches only the
+NEW rows (incremental on ReportingTime), so:
+  * we must remember the WATERMARK (max ReportingTime already processed) to know
+    what's new and to avoid re-emailing the same report, and
+  * we must remember the PREVIOUS report snapshot (its time + per-fuel ROB) so
+    the proration coverage window and opening ROB can be computed even when the
+    previous report is no longer in the current extract.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from .config import REPO_ROOT
+
+STATE_DIR = REPO_ROOT / "state"
+
+
+@dataclass
+class VesselState:
+    last_reporting_time: str | None = None       # watermark (max ReportingTime)
+    processed_ids: list[str] = field(default_factory=list)   # recent, for dedup
+    last_report: dict[str, Any] | None = None    # snapshot for proration continuity
+    last_bdn_time: str | None = None             # watermark for bunker (BdnDateTime)
+
+    def to_json(self) -> dict:
+        return {
+            "last_reporting_time": self.last_reporting_time,
+            "processed_ids": self.processed_ids[-500:],   # cap
+            "last_report": self.last_report,
+            "last_bdn_time": self.last_bdn_time,
+        }
+
+
+def _path(vessel_key: str) -> Path:
+    return STATE_DIR / f"{vessel_key}.json"
+
+
+def load_state(vessel_key: str) -> VesselState:
+    p = _path(vessel_key)
+    if not p.exists():
+        return VesselState()
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return VesselState()
+    return VesselState(
+        last_reporting_time=d.get("last_reporting_time"),
+        processed_ids=d.get("processed_ids") or [],
+        last_report=d.get("last_report"),
+        last_bdn_time=d.get("last_bdn_time"),
+    )
+
+
+def save_state(vessel_key: str, state: VesselState) -> None:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    _path(vessel_key).write_text(json.dumps(state.to_json(), indent=1), encoding="utf-8")

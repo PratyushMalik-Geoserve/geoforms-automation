@@ -22,6 +22,7 @@ from .config import VesselConfig
 from .datastore import Datastore
 from .eventdata import get_path, load_event_data_for_row
 from .formspec import FormSpec
+from .ports import get_resolver
 from .mapping import FieldMapping, ReportMapping
 from .tablebuilders import build_table
 
@@ -224,6 +225,7 @@ def build_form_object(
     row: dict,
     store: Datastore,
     vessel: VesselConfig,
+    extra_rows: list[dict] | None = None,
 ) -> BuildResult:
     fo: dict[str, Any] = {}
     verify_notes: list[str] = []
@@ -270,6 +272,14 @@ def build_form_object(
     # 3. master's name.
     _fill_master(fo, spec, store, vessel)
 
+    # 3b. port name: resolve UNLOCODE -> name via SQL Server (falls back to the
+    # mapped PortName / raw code when the DB is unavailable).
+    if "port" in spec.fields:
+        code = row.get("PortUnlocode") or row.get("PortToPortUnlocode")
+        resolved = get_resolver().resolve(code, fallback=fo.get("port") or row.get("PortName"))
+        if resolved:
+            fo["port"] = resolved
+
     # 4. tables.
     tables_filled: dict[str, int] = {}
     for tname, cfg in mapping.tables.items():
@@ -291,7 +301,7 @@ def build_form_object(
     # 4b. Event proration -> bunker-ROB + event-ROB tables (point 10).
     if mapping.source_table == "logabstractentries" and C.is_report(row.get("EventType", "")):
         try:
-            agg = aggregate_report(row, store.rows(mapping.source_table))
+            agg = aggregate_report(row, store.rows(mapping.source_table) + (extra_rows or []))
             table_names = {n for n, f in spec.fields.items() if f.is_table}
             for tname, rows in to_form_tables(agg, table_names, fo.get("location", "")).items():
                 fo[tname] = rows

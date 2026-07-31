@@ -35,8 +35,8 @@ $Py = ".\.venv\Scripts\python.exe"
 if (-not (Test-Path $Py)) { $Py = "$env:USERPROFILE\miniconda3\envs\misc\python.exe" }
 if (-not (Test-Path $Py)) { $Py = "python" }
 
-$argv = @("-m", "geoforms", "run", "--vessel", $Vessel, "--report", $Report)
-if ($Date)    { $argv += @("--date", $Date) }
+# `poll` = process every NEW report since the last run (the trigger entry point).
+$argv = @("-m", "geoforms", "poll", "--vessel", $Vessel)
 if (-not $NoFetch) { $argv += "--fetch" }
 if ($Send)    { $argv += "--send" } else { $argv += "--dry-run" }
 

@@ -22,12 +22,12 @@ fetch:
   # Mirrors the original DataDownloaderParallelFiltered.py.
   date_columns:
     silver_slog_voyages: [LastChangedOn, timestamp]
-    silver_slog_fuels: [LastChangedOn, timestamp]
+    silver_slog_fuels: [BdnDateTime, timestamp]
     silver_slog_officers: [LastChangedOn, timestamp]
     silver_slog_configurations: [LastChangedOn, timestamp]
     silver_slog_eventreports: [LastChangedOn, timestamp]
     silver_slog_billofladings: [LastChangedOn, timestamp]
-    silver_slog_logabstractentries: [UniversalTimeCoordinated, timestamp]
+    silver_slog_logabstractentries: [ReportingTime, timestamp]
   # Reference tables pulled in full (no date filter).
   full_export_tables:
     - silver_slog_ships

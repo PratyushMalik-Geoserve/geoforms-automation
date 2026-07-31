@@ -87,7 +87,10 @@ _DEFAULT_SETTINGS: dict[str, Any] = {
         "ship_id_column": "ShipId",
         "max_concurrent_downloads": 1,
         "date_columns": {
-            "silver_slog_logabstractentries": ["UniversalTimeCoordinated", "timestamp"],
+            # ReportingTime = when the report was submitted/received -> the right
+            # incremental key for detecting NEW reports on each trigger.
+            "silver_slog_logabstractentries": ["ReportingTime", "timestamp"],
+            "silver_slog_fuels": ["BdnDateTime", "timestamp"],
         },
         "full_export_tables": [
             "silver_slog_ships",

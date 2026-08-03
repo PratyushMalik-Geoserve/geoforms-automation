@@ -16,12 +16,8 @@ from __future__ import annotations
 
 import argparse
 import csv
-import os
-
-# Calibration compares VALUES, not DB-resolved port names — skip the SQL lookup
-# so a sandbox without DB access doesn't hang on connection attempts.
-os.environ.setdefault("GEOFORMS_SKIP_PORT_DB", "1")
 import glob
+import os
 import re
 import sys
 from collections import Counter, defaultdict
@@ -133,7 +129,14 @@ def main(argv=None):
     ap.add_argument("--show-mismatch", action="store_true")
     ap.add_argument("--export-check", type=int, default=8,
                     help="how many reports to also run through the source-row export check")
+    ap.add_argument("--no-db", action="store_true",
+                    help="skip the SQL Server port lookup (ports show as UNLOCODEs)")
     a = ap.parse_args(argv)
+
+    from geoforms.config import load_dotenv
+    load_dotenv()                              # pick up SQL creds from .env
+    if a.no_db:
+        os.environ["GEOFORMS_SKIP_PORT_DB"] = "1"
 
     settings = load_settings()
     vessel = load_vessel(a.vessel)

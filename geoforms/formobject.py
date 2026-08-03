@@ -204,19 +204,20 @@ def _fill_master(form_object: dict, spec: FormSpec, store: Datastore, vessel: Ve
 # Tables
 # --------------------------------------------------------------------------- #
 def _port_unlocode(row: dict) -> str:
-    """Best single UNLOCODE for the report's CURRENT port. Prefer PortUnlocode;
-    else derive from the PortToPortUnlocode 'FROM - TO' route: departures use the
-    origin, arrivals/noons use the destination (identical when in port)."""
+    """Best code/name for the report's CURRENT port. PortUnlocode/PortName are
+    often blank, so fall back to PortFrom/PortTo (which hold a UNLOCODE or an
+    already-resolved name):
+      * Arrival (EndOfSeaPassage)  -> PortTo   (the port just arrived at)
+      * Departure / in-port Noon   -> PortFrom (the port the vessel is sitting at)
+    The value may be a UNLOCODE (resolved to a name via the DB) or already a name
+    (used as-is). NOTE: PortFrom/PortTo can be stale in the source (voyage plan
+    not updated) — those few can't be corrected from this data."""
     code = (row.get("PortUnlocode") or "").strip()
     if code:
         return code
-    route = (row.get("PortToPortUnlocode") or "").strip()
-    if " - " in route:
-        origin, dest = (p.strip() for p in route.split(" - ", 1))
-        if origin == dest:
-            return origin
-        return origin if C.report_key(row.get("EventType", "")) == "departure" else dest
-    return route
+    if C.report_key(row.get("EventType", "")) == "arrival":
+        return (row.get("PortTo") or "").strip()
+    return (row.get("PortFrom") or "").strip()
 
 
 def _when_ok(cfg: dict, row: dict) -> bool:
@@ -344,6 +345,12 @@ def build_form_object(
                     fo["observeddistancesincelastreport"] = f"{agg.obs_distance_nm:.2f}"
                 if "enginedistance" in spec.fields and agg.engine_distance_nm is not None:
                     fo["enginedistance"] = f"{agg.engine_distance_nm:.2f}"
+                # A noon-at-sea's Obs Speed is the PERIOD AVERAGE (window distance
+                # / window duration). Arrivals/departures keep their own segment
+                # speed (a window average would wrongly include port idle time).
+                if fo.get("location") == "At Sea" and "reportedspeed" in spec.fields \
+                        and agg.obs_speed_kn is not None:
+                    fo["reportedspeed"] = f"{agg.obs_speed_kn:.2f}"
         except Exception as e:
             warnings.append(f"proration/aggregate: {e}")
 

@@ -98,6 +98,7 @@ _DEFAULT_SETTINGS: dict[str, Any] = {
             "silver_slog_operatingmaterials",
         ],
         "export_unmapped_in_full": False,
+        "archive": True,   # keep every fetch under data/<vessel>/_archive/<date>/
     },
     "selection": {
         "default_date": "yesterday",

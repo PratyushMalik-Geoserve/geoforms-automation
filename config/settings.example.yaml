@@ -35,6 +35,11 @@ fetch:
     - silver_slog_operatingmaterials
   # Any other table -> skip.
   export_unmapped_in_full: false
+  # Keep a day-wise historical archive of every fetch under
+  # data/<vessel>/_archive/<trigger-date>/ (filenames tagged with the trigger
+  # date + the window covered). The working copy in data/<vessel>/ is what the
+  # pipeline reads; the archive is never overwritten.
+  archive: true
 
 # ---- Which report entry to pick for a given day ---------------------------
 selection:

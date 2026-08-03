@@ -225,11 +225,16 @@ def run_new_reports(
     settings: Settings | None = None,
     backfill_hours: float = 24.0,
     limit: int | None = None,
+    since: str | None = None,
 ) -> list[RunResult]:
     """Process EVERY new Geoforms report since the last watermark (point 7) —
     handles multiple reports/events arriving in one trigger. Persists a watermark
     + previous-report snapshot to state/<vessel>.json so proration works across
-    triggers."""
+    triggers.
+
+    `since` (YYYY-MM-DD) overrides the watermark lower bound for MANUAL BACKFILL
+    of a missed range (still skips already-processed IDs). A dry run never
+    persists state, so it is a safe, repeatable preview."""
     from . import classification as C
     from .ports import get_resolver
     from .selection import _parse_date  # noqa: F401 (kept for parity)
@@ -246,12 +251,16 @@ def run_new_reports(
     st = load_state(vessel_key)
 
     if do_fetch:
-        # Fetch back to (at least) the watermark so a long API outage leaves no
-        # gap — not just the fixed lookback window.
+        # Fetch back to (at least) the watermark (or --since) so a long API
+        # outage / manual backfill leaves no gap — not just the lookback window.
         start = None
         wm = _parse_dt(st.last_reporting_time) if st.last_reporting_time else None
         if wm is not None:
             start = (wm.date() - timedelta(days=1))
+        if since:
+            s = _parse_dt(since)
+            if s is not None:
+                start = min(start, s.date()) if start else s.date()
         fetch_vessel_data(vessel, settings, end=date.today(), start=start, fresh=True)
 
     data_dir = settings.path("data_dir") / vessel.key
@@ -266,7 +275,10 @@ def run_new_reports(
 
     reports = sorted((r for r in rows if C.is_report(r.get("EventType", ""))), key=rt)
     processed = set(st.processed_ids)
-    if st.last_reporting_time:
+    if since:
+        # manual backfill: everything from `since`, skipping already-sent IDs
+        new = [r for r in reports if rt(r) >= since and str(r.get("Id")) not in processed]
+    elif st.last_reporting_time:
         new = [r for r in reports if rt(r) > st.last_reporting_time and str(r.get("Id")) not in processed]
     else:
         # first run: only the most recent batch, to avoid emailing the whole history
@@ -316,7 +328,10 @@ def run_new_reports(
                 if res.ok:
                     st.last_bdn_time = max(st.last_bdn_time or "", bdt)
 
-    save_state(vessel_key, st)
+    # A dry run is a side-effect-free preview: do NOT advance the watermark, so
+    # it can be re-run and a later live run still sends those reports.
+    if not dry_run:
+        save_state(vessel_key, st)
     get_resolver().save()
     if not results:
         results.append(RunResult(True, vessel.key, "-", "-",

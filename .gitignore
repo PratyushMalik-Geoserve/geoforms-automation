@@ -50,3 +50,6 @@ data/**/_raw/
 
 # Local runtime state (watermarks, previous-report snapshot, ports cache)
 state/
+
+# Live settings (created from settings.example.yaml; may hold real recipients)
+config/settings.yaml

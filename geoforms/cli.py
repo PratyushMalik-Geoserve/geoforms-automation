@@ -73,6 +73,7 @@ def cmd_poll(args) -> int:
             results = run_new_reports(
                 vkey, do_fetch=args.fetch, fresh=args.fresh, dry_run=dry_run,
                 settings=settings, backfill_hours=args.backfill_hours, limit=args.limit,
+                since=args.since,
             )
             for r in results:
                 print_result(r)
@@ -214,6 +215,8 @@ def build_parser() -> argparse.ArgumentParser:
     po.add_argument("--fresh", action="store_true", help="with --fetch, re-download")
     po.add_argument("--backfill-hours", type=float, default=24.0,
                     help="first run: how far back to process (default 24h)")
+    po.add_argument("--since", help="MANUAL BACKFILL: process all reports with "
+                    "ReportingTime >= this date (YYYY-MM-DD), ignoring the watermark")
     po.add_argument("--limit", type=int, help="max reports to process this run")
     g2 = po.add_mutually_exclusive_group()
     g2.add_argument("--dry-run", action="store_true")

@@ -194,6 +194,17 @@ def fetch_vessel_data(
                 df.to_csv(out_path, index=False)
                 written[tname] = out_path
                 print(f"[fetch]   saved {out_path.name}: {len(df)} rows")
+
+                # Historical archive: keep every fetch, day-wise, tagged with the
+                # trigger date and the window it covered (never overwritten).
+                if settings.fetch.get("archive", True):
+                    import shutil
+                    trigger = date.today().isoformat()
+                    arch_dir = out_dir / "_archive" / trigger
+                    arch_dir.mkdir(parents=True, exist_ok=True)
+                    arch_name = f"{schema.name}.{tname}__trig{trigger}__{start_str}_to_{end.isoformat()}.csv"
+                    shutil.copy2(out_path, arch_dir / re.sub(r'[<>:"/\\|?*]', "_", arch_name))
+
                 del df
                 gc.collect()
 

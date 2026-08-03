@@ -235,20 +235,30 @@ def run_new_reports(
     from .selection import _parse_date  # noqa: F401 (kept for parity)
     from .state import load_state, save_state
 
+    from datetime import date, timedelta
+
+    from .transforms import _parse_dt
+
     settings = settings or load_settings()
     vessel = load_vessel(vessel_key)
     if dry_run is None:
         dry_run = env_bool("DRY_RUN", settings.runtime.get("dry_run", True))
+    st = load_state(vessel_key)
+
     if do_fetch:
-        fetch_vessel_data(vessel, settings, fresh=fresh)
+        # Fetch back to (at least) the watermark so a long API outage leaves no
+        # gap — not just the fixed lookback window.
+        start = None
+        wm = _parse_dt(st.last_reporting_time) if st.last_reporting_time else None
+        if wm is not None:
+            start = (wm.date() - timedelta(days=1))
+        fetch_vessel_data(vessel, settings, end=date.today(), start=start, fresh=True)
 
     data_dir = settings.path("data_dir") / vessel.key
     if not data_dir.exists():
         return [RunResult(False, vessel.key, "-", "-", f"No data folder {data_dir}.")]
     store = Datastore.load(data_dir)
     rows = store.rows("logabstractentries")
-
-    st = load_state(vessel_key)
     extra = [st.last_report] if st.last_report else []
 
     def rt(r):

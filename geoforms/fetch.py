@@ -94,14 +94,20 @@ def fetch_vessel_data(
     end: date | None = None,
     fresh: bool = False,
     profile_path: Path | None = None,
+    start: date | None = None,
 ) -> dict[str, Path]:
     """Download the tables this vessel needs into data/<vessel>/ and return
-    {table_name: csv_path}."""
+    {table_name: csv_path}.
+
+    `start` overrides the window start (else end - lookback_days). The poller
+    passes a watermark-derived start so a long API outage can't leave a gap.
+    """
     import pandas as pd
 
     end = end or date.today()
     lookback = int(settings.fetch.get("lookback_days", 3))
-    start = end - timedelta(days=lookback)
+    default_start = end - timedelta(days=lookback)
+    start = min(start, default_start) if start else default_start
     end_excl = end + timedelta(days=1)
     start_str, end_excl_str = start.isoformat(), end_excl.isoformat()
 

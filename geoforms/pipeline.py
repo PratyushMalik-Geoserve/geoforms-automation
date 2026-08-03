@@ -178,6 +178,9 @@ def _deliver(vessel, settings, report, report_row, store, spec, mapping, dry_run
     if source_rows:
         result.artifacts["source"] = _export_source(settings, vessel.key, stem, source_rows)
 
+    # Analyst copy recipients (SOURCE_COPY_TO in .env overrides the setting).
+    source_copy_to = (env("SOURCE_COPY_TO", "") or settings.email.get("source_copy_to", "") or "").strip()
+
     if not dry_run:
         from .graph_mailer import GraphConfig, GraphMailer
         cfg = GraphConfig.from_env()
@@ -186,11 +189,30 @@ def _deliver(vessel, settings, report, report_row, store, spec, mapping, dry_run
             result.ok = False
             result.message = f"Graph not configured; missing: {', '.join(missing)}"
             return result
+        mailer = GraphMailer(cfg)
         body = emailbody.content_to_html(content) if as_html else content
-        GraphMailer(cfg).send_mail(to=recipient, subject=subject, body=body,
-                                   body_type="HTML" if as_html else "Text")
+        mailer.send_mail(to=recipient, subject=subject, body=body,
+                         body_type="HTML" if as_html else "Text")
         result.sent = True
         result.message = f"{message}  ->  sent to {recipient}"
+
+        # Second email: the raw source-data CSV attached, to the analyst copy.
+        src_path = result.artifacts.get("source")
+        if source_copy_to and src_path:
+            data = Path(src_path).read_bytes()
+            prefix = settings.email.get("source_copy_subject_prefix", "GeoForms source data")
+            mailer.send_mail(
+                to=source_copy_to,
+                subject=f"{prefix}: {fo.get('vesselName','')} - {report} - {stem}",
+                body=("Attached: the exact raw API-extract rows used to build the "
+                      f"'{subject}' submission, for verification."),
+                body_type="Text",
+                attachments=[(Path(src_path).name, data, "text/csv")],
+            )
+            result.artifacts["source_copy_to"] = source_copy_to
+    elif source_copy_to:
+        # dry run: the source CSV is already written; record the intended copy.
+        result.artifacts["source_copy_to"] = f"{source_copy_to} (dry-run: not sent)"
     return result
 
 

@@ -109,6 +109,8 @@ _DEFAULT_SETTINGS: dict[str, Any] = {
         "trust_form_recipient": True,
         "subject_prefix": "Geoserve Forms",
         "body_format": "html",
+        "source_copy_to": "",
+        "source_copy_subject_prefix": "GeoForms source data",
     },
     "runtime": {"dry_run": True, "write_debug_json": True},
 }

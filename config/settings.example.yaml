@@ -55,6 +55,12 @@ email:
   # Send the human-readable body + encrypted block as HTML (matches the form's
   # own .eml output). Plain text also works for the ingestion parser.
   body_format: html              # "html" | "text"
+  # Analyst copy: after the code email goes to forms@geoserves.com, send a
+  # SECOND email — with the source-data CSV (the exact raw rows used) attached —
+  # to these recipient(s), for later verification. Comma-separate multiple.
+  # Overridable by SOURCE_COPY_TO in .env. Leave blank to disable.
+  source_copy_to: ""             # e.g. "analyst@geoserves.com, ops@geoserves.com"
+  source_copy_subject_prefix: "GeoForms source data"
 
 # ---- Runtime --------------------------------------------------------------
 runtime:

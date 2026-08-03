@@ -203,21 +203,47 @@ def _fill_master(form_object: dict, spec: FormSpec, store: Datastore, vessel: Ve
 # --------------------------------------------------------------------------- #
 # Tables
 # --------------------------------------------------------------------------- #
-def _port_unlocode(row: dict) -> str:
-    """Best code/name for the report's CURRENT port. PortUnlocode/PortName are
-    often blank, so fall back to PortFrom/PortTo (which hold a UNLOCODE or an
-    already-resolved name):
-      * Arrival (EndOfSeaPassage)  -> PortTo   (the port just arrived at)
-      * Departure / in-port Noon   -> PortFrom (the port the vessel is sitting at)
-    The value may be a UNLOCODE (resolved to a name via the DB) or already a name
-    (used as-is). NOTE: PortFrom/PortTo can be stale in the source (voyage plan
-    not updated) — those few can't be corrected from this data."""
+def _current_port_code(row: dict, rows: list[dict]) -> str:
+    """Code/name for the report's CURRENT port, resilient to stale voyage-plan
+    fields. PortUnlocode/PortName are usually blank, and PortFrom is often stale
+    on in-port noons, so:
+      * Arrival (EndOfSeaPassage) -> its own PortTo (the port just arrived at).
+      * Departure / in-port Noon  -> CARRY FORWARD the port of the most recent
+        Arrival at/before this report (the vessel stays there until it sails).
+    The value may be a UNLOCODE (resolved to a name via the DB) or already a name.
+    A handful of rows are genuinely stale in the source and can't be corrected."""
     code = (row.get("PortUnlocode") or "").strip()
     if code:
         return code
     if C.report_key(row.get("EventType", "")) == "arrival":
         return (row.get("PortTo") or "").strip()
+    # departure / in-port noon: last arrival's port, carried forward
+    rid, rlt = str(row.get("Id")), str(row.get("LocalTime"))
+    try:
+        i = next(k for k, r in enumerate(rows)
+                 if str(r.get("Id")) == rid and str(r.get("LocalTime")) == rlt)
+    except StopIteration:
+        i = len(rows) - 1
+    for k in range(i, -1, -1):
+        if rows[k].get("EventType") == "EndOfSeaPassage":
+            return (rows[k].get("PortUnlocode") or rows[k].get("PortTo") or "").strip()
     return (row.get("PortFrom") or "").strip()
+
+
+def _lookback_value(row: dict, rows: list[dict], column: str):
+    """Most recent non-empty value of `column` at/before this report row
+    (for fields recorded on an earlier event row, e.g. TotalCargoWeight)."""
+    rid, rlt = str(row.get("Id")), str(row.get("LocalTime"))
+    try:
+        i = next(k for k, r in enumerate(rows)
+                 if str(r.get("Id")) == rid and str(r.get("LocalTime")) == rlt)
+    except StopIteration:
+        i = len(rows) - 1
+    for k in range(i, -1, -1):
+        v = rows[k].get(column)
+        if not T.is_empty(v):
+            return v
+    return None
 
 
 def _when_ok(cfg: dict, row: dict) -> bool:
@@ -293,16 +319,28 @@ def build_form_object(
     # fall back to PortName (matches the analyst names) then the raw code. Never
     # use PortToPortUnlocode (that's a from-to route, not a port). Port is
     # optional/blank for a noon at sea.
+    _src_sorted = None
+    if "port" in spec.fields or "cargoonboard" in spec.fields:
+        _src_sorted = sorted(store.rows(mapping.source_table),
+                             key=lambda r: (str(r.get("LocalTime", "")), str(r.get("SortNumber", ""))))
     if "port" in spec.fields:
         if fo.get("location") == "At Sea":
             fo.pop("port", None)
         else:
-            code = _port_unlocode(row)
+            code = _current_port_code(row, _src_sorted)
             resolved = get_resolver().resolve(code, fallback=row.get("PortName"))
             if resolved:
                 fo["port"] = resolved
             else:
                 fo.pop("port", None)
+
+    # 3c. cargo onboard: the report row's TotalCargoWeight is usually blank (it
+    # lives on the cargo-op / shifting row), so carry forward the most recent
+    # non-empty TotalCargoWeight at/before this report (0 = ballast, >0 = laden).
+    if "cargoonboard" in spec.fields:
+        cargo = _lookback_value(row, _src_sorted, "TotalCargoWeight")
+        if cargo is not None:
+            fo["cargoonboard"] = T.kg_to_mt(cargo)
 
     # 4. tables.
     tables_filled: dict[str, int] = {}

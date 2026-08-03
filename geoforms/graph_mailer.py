@@ -86,7 +86,11 @@ class GraphMailer:
         cc: str = "",
         body_type: str = "HTML",
         save_to_sent: bool = True,
+        attachments: list[tuple[str, bytes, str]] | None = None,
     ) -> None:
+        """attachments: list of (filename, content_bytes, mime_type)."""
+        import base64
+
         def recips(addrs: str):
             return [
                 {"emailAddress": {"address": a.strip()}}
@@ -101,6 +105,16 @@ class GraphMailer:
         }
         if cc:
             message["ccRecipients"] = recips(cc)
+        if attachments:
+            message["attachments"] = [
+                {
+                    "@odata.type": "#microsoft.graph.fileAttachment",
+                    "name": name,
+                    "contentType": ctype,
+                    "contentBytes": base64.b64encode(data).decode("ascii"),
+                }
+                for name, data, ctype in attachments
+            ]
 
         url = f"{GRAPH}/users/{self.cfg.sender}/sendMail"
         resp = requests.post(

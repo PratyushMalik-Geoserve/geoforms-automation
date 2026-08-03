@@ -21,6 +21,14 @@ fields:
   refugeportcall: {const: "No"}
   stsoperation: {const: "No"}
 
+  # A departure's condition is the leg it's STARTING (NextVoyageStage), not the
+  # just-completed VoyageStage. Verified vs the Excel (e.g. NextVoyageStage=ballast
+  # -> BALLAST). Falls back to VoyageStage if NextVoyageStage is blank.
+  vesselcondition:
+    source: [NextVoyageStage, VoyageStage]
+    transform: map_values
+    values: {laden: Laden, Laden: Laden, ballast: Ballast, Ballast: Ballast}
+
   # Departure-specific fields (not in _common):
   cargoonboard:
     source: TotalCargoWeight

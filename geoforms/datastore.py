@@ -40,6 +40,7 @@ def _clean(v: Any) -> Any:
 class Datastore:
     def __init__(self, frames: dict[str, pd.DataFrame]):
         self._frames = frames
+        self._rows_cache: dict[str, list[dict]] = {}
 
     @classmethod
     def load(cls, data_dir: Path) -> "Datastore":
@@ -64,8 +65,12 @@ class Datastore:
         return self._frames[table]
 
     def rows(self, table: str) -> list[dict]:
-        df = self.table(table)
-        return [{k: _clean(v) for k, v in rec.items()} for rec in df.to_dict("records")]
+        if table not in self._rows_cache:
+            df = self.table(table)
+            self._rows_cache[table] = [
+                {k: _clean(v) for k, v in rec.items()} for rec in df.to_dict("records")
+            ]
+        return self._rows_cache[table]
 
     def ref_row(self, table: str, ship_id: int | None = None) -> dict:
         """First row of a reference/dimension table (optionally filtered by ShipId)."""

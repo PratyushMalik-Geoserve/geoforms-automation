@@ -78,6 +78,11 @@ class ReportAggregate:
     events: list[EventLine]
     offset_min: int = 0
     rob_check: dict[str, dict] = field(default_factory=dict)   # fuel -> {reported, rob_drop}
+    # "since last report" cumulative figures, summed across the coverage window
+    obs_distance_nm: float | None = None
+    engine_distance_nm: float | None = None
+    obs_speed_kn: float | None = None
+    duration_h: float | None = None
 
 
 # --------------------------------------------------------------------------- #
@@ -196,8 +201,20 @@ def aggregate_report(report_row: dict, all_rows: list[dict],
             events.append(ev)
         prev_row, prev_t = r, t
 
+    # "since last report" cumulative distances/speed = window sums (not the
+    # single report-row value, which only covers the last segment).
+    og_m = sum((_num(r, "DistanceOverGround") or 0.0) for r in window)
+    tw_m = sum((_num(r, "DistanceThroughWater") or 0.0) for r in window)
+    dur_s = sum((_num(r, "DurationSinceLastReport") or 0.0) for r in window)
+    obs_distance_nm = round(og_m / 1852.0, 2) if og_m else None
+    engine_distance_nm = round(tw_m / 1852.0, 2) if tw_m else None
+    obs_speed_kn = round((og_m / dur_s) * 3600.0 / 1852.0, 2) if (og_m and dur_s) else None
+
     return ReportAggregate(report_row, prev_report, cov_start, cov_end, fuels, events,
-                           offset_min=offset, rob_check=rob_check)
+                           offset_min=offset, rob_check=rob_check,
+                           obs_distance_nm=obs_distance_nm, engine_distance_nm=engine_distance_nm,
+                           obs_speed_kn=obs_speed_kn,
+                           duration_h=round(dur_s / 3600.0, 2) if dur_s else None)
 
 
 # --------------------------------------------------------------------------- #

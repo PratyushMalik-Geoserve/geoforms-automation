@@ -401,7 +401,10 @@ def bool_to_noyes(value: Any, **_) -> str | None:
 
 @register("map_values")
 def map_values(value: Any, values: dict | None = None, default: Any = None, **_) -> Any:
-    """Lookup table, e.g. values={Sea: 'At Sea', Port: 'In Port'}."""
+    """Lookup table, e.g. values={Sea: 'At Sea', Port: 'In Port'}. If `value` is a
+    list (multiple source columns), the first non-empty element is used."""
+    if isinstance(value, (list, tuple)):
+        value = next((v for v in value if not is_empty(v)), None)
     if is_empty(value):
         return default
     values = values or {}

@@ -22,12 +22,9 @@ fields:
   stsoperation: {const: "No"}
 
   # Arrival-specific fields (not in _common):
-  milesinseca:
-    source: DistanceOverGround
-    transform: meters_to_nm
-    verify: true
-    note: "Placeholder: distance within a SECA/ECA. Bind to the real ECA-miles column if available."
-  # watertype: {source: ..., note: "Sea/Fresh/Brackish — usually crew-entered."}
+  # milesinseca ("Miles in SECA") is left BLANK by the analyst; bind to a real
+  # ECA-distance column if you want it filled.
+  # milesinseca: {source: <ECA miles column>, transform: meters_to_nm}
 
 tables:
   atseabunkerrobdetails:

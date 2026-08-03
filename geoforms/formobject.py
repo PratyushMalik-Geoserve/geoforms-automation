@@ -203,6 +203,22 @@ def _fill_master(form_object: dict, spec: FormSpec, store: Datastore, vessel: Ve
 # --------------------------------------------------------------------------- #
 # Tables
 # --------------------------------------------------------------------------- #
+def _port_unlocode(row: dict) -> str:
+    """Best single UNLOCODE for the report's CURRENT port. Prefer PortUnlocode;
+    else derive from the PortToPortUnlocode 'FROM - TO' route: departures use the
+    origin, arrivals/noons use the destination (identical when in port)."""
+    code = (row.get("PortUnlocode") or "").strip()
+    if code:
+        return code
+    route = (row.get("PortToPortUnlocode") or "").strip()
+    if " - " in route:
+        origin, dest = (p.strip() for p in route.split(" - ", 1))
+        if origin == dest:
+            return origin
+        return origin if C.report_key(row.get("EventType", "")) == "departure" else dest
+    return route
+
+
 def _when_ok(cfg: dict, row: dict) -> bool:
     when = cfg.get("when")
     if not when:
@@ -272,13 +288,20 @@ def build_form_object(
     # 3. master's name.
     _fill_master(fo, spec, store, vessel)
 
-    # 3b. port name: resolve UNLOCODE -> name via SQL Server (falls back to the
-    # mapped PortName / raw code when the DB is unavailable).
+    # 3b. port name. Resolve the CURRENT-port UNLOCODE -> name via SQL Server;
+    # fall back to PortName (matches the analyst names) then the raw code. Never
+    # use PortToPortUnlocode (that's a from-to route, not a port). Port is
+    # optional/blank for a noon at sea.
     if "port" in spec.fields:
-        code = row.get("PortUnlocode") or row.get("PortToPortUnlocode")
-        resolved = get_resolver().resolve(code, fallback=fo.get("port") or row.get("PortName"))
-        if resolved:
-            fo["port"] = resolved
+        if fo.get("location") == "At Sea":
+            fo.pop("port", None)
+        else:
+            code = _port_unlocode(row)
+            resolved = get_resolver().resolve(code, fallback=row.get("PortName"))
+            if resolved:
+                fo["port"] = resolved
+            else:
+                fo.pop("port", None)
 
     # 4. tables.
     tables_filled: dict[str, int] = {}
@@ -306,6 +329,21 @@ def build_form_object(
             for tname, rows in to_form_tables(agg, table_names, fo.get("location", "")).items():
                 fo[tname] = rows
                 tables_filled[tname] = len(rows)
+            # "Since last report" cumulative distance/speed = window sums (they
+            # span the intervening event rows, not just the report row's segment).
+            # In port the vessel isn't making way, so the analyst leaves distance
+            # and speed blank — suppress them there.
+            # Distance is cumulative (window sum); speed stays the report
+            # segment's own value (from the _common mapping) — a window-average
+            # speed would wrongly include port idle time on departures.
+            if fo.get("location") == "In Port":
+                for fld in ("observeddistancesincelastreport", "enginedistance"):
+                    fo.pop(fld, None)
+            else:
+                if "observeddistancesincelastreport" in spec.fields and agg.obs_distance_nm is not None:
+                    fo["observeddistancesincelastreport"] = f"{agg.obs_distance_nm:.2f}"
+                if "enginedistance" in spec.fields and agg.engine_distance_nm is not None:
+                    fo["enginedistance"] = f"{agg.engine_distance_nm:.2f}"
         except Exception as e:
             warnings.append(f"proration/aggregate: {e}")
 

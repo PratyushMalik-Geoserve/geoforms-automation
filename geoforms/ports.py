@@ -36,6 +36,8 @@ class PortResolver:
         if self._conn_tried:
             return self._conn
         self._conn_tried = True
+        if env("GEOFORMS_SKIP_PORT_DB"):     # fast-path for offline/calibration runs
+            return None
         server = env("SQL_SERVER")
         database = env("SQL_DATABASE")
         user = env("SQL_USERNAME")
@@ -53,7 +55,7 @@ class PortResolver:
         try:
             self._conn = pymssql.connect(
                 server=server, user=user, password=pwd, database=database,
-                port=port, login_timeout=10, timeout=15,
+                port=port, login_timeout=5, timeout=15,
             )
         except Exception:
             self._conn = None

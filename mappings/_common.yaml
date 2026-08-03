@@ -58,11 +58,9 @@ fields:
     source: DistanceThroughWater
     transform: meters_to_nm
     verify: true
-  distbyspeedlognm:
-    source: DistanceThroughWater
-    transform: meters_to_nm
-    verify: true
-    note: "Speed-log distance. Same as through-water unless a log column exists."
+  # distbyspeedlognm: the analyst leaves "Dist By Speed Log" BLANK in every Excel
+  # report, so we don't emit it. Uncomment to fill from the speed-log distance.
+  # distbyspeedlognm: {source: DistanceThroughWater, transform: meters_to_nm}
   slip:
     source: ApparentSlip
     transform: scale
@@ -113,18 +111,10 @@ fields:
     transform: extract_percent
     verify: true
     note: "'ME1 : 32%' -> 32 (percent parsed out of the ME load string)."
-  cpspeed:
-    source: IntendedSpeedNext24Hrs
-    transform: round
-    precision: 2
-    verify: true
-    note: "Ordered/intended speed. Matches voyages.SpeedOrders[].Speed in the sample; bind to that if you need the exact CP order."
-  mainenginerevs:
-    source: [MeAverageRotationalSpeed, SteamingTime]
-    transform: product
-    precision: 0
-    verify: true
-    note: "Total revs = avg rev/s * steaming seconds (0.867 * 31320 ~= 27144). Confirm the field's intent."
+  # cpspeed ("CP Speed") and mainenginerevs ("ME Counter") are left BLANK by the
+  # analyst in every Excel report, so we don't emit them. Uncomment to fill:
+  #   cpspeed: {source: IntendedSpeedNext24Hrs, transform: round, precision: 2}
+  #   mainenginerevs: {source: [MeAverageRotationalSpeed, SteamingTime], transform: product, precision: 0}
   # A/E generators from the raw event's per-engine records (eventdata). AE_AE1..4
   # map to Generator 1..4; idle engines come out blank. kWh = power(W)*hours.
   generatorone:      {source: EngineOperations, table: eventdata, transform: engine_hours, engine: "AE_AE1", verify: true}

@@ -209,41 +209,78 @@ path, e.g. `swellheight: {source: Weather.Swell1WaveHeight, table: eventdata}`.
 
 ---
 
-## 5b. The trigger model (`poll`) — how new reports flow
+## 5b. The daily run — end to end
 
-The real entry point for automation is **`poll`**, which processes **every new
-report since the last run** (handles many reports/events arriving in one update):
+The automation entry point is **`poll`** (Task Scheduler runs
+`scripts/run_daily.ps1`, which calls `python -m geoforms poll --vessel all
+--fetch --send`). What happens each day, per vessel:
 
-```
-python -m geoforms poll --vessel eagle_passos --fetch --dry-run
-python -m geoforms poll --vessel all --fetch --send        # live
-```
+**Step 1 — Fetch (incremental, gap-proof).** Reads the watermark from
+`state/<vessel>.json`, then downloads from Databricks Delta Sharing filtered to
+this vessel's `ShipId` and a trailing time window. The window **starts at the
+earlier of** `today − lookback_days` (default 3) **or the watermark date − 1
+day**, and ends today — so even after a multi-day API outage nothing is missed.
+Per-table incremental key: `logabstractentries` = **`ReportingTime`** (when a
+report was *submitted/received*), `fuels` = **`BdnDateTime`**. CSVs land in
+`data/<vessel>/`, overwriting the window.
 
-How it decides what's new (points 7 & 10):
+**Step 2 — Find the NEW reports.** From `logabstractentries`, take the **report**
+rows whose `ReportingTime > watermark` and whose `Id` isn't already processed.
+Only reports trigger emails: `NoonSea`/`NoonPort`/`NoonRiver`/`NoonStoppage` →
+Noon, `EndOfSeaPassage` → Arrival, `BeginOfSeaPassage` → Departure. Everything
+else (`Arrival`, `Departure`, `Stoppage*`, cargo ops, fuel changeover) is an
+**event** that gets folded into a report — it never emails on its own
+(`classification.py`).
 
-- **Report triggers only.** A Geoforms *report* (`NoonSea` / `NoonPort*` = Noon,
-  `EndOfSeaPassage` = Arrival, `BeginOfSeaPassage` = Departure) triggers an email.
-  Everything else (`Arrival`, `Departure`, `Stoppage*` …) is an **event** that is
-  *folded into* a report, and never emails on its own. See `classification.py`.
-- **Watermark.** Each report's `ReportingTime` advances a watermark stored in
-  **`state/<vessel>.json`**, so the same report is never sent twice and only new
-  ones are processed. Bunker reports use a separate `BdnDateTime` watermark on the
-  fuels extract (point 4).
-- **Event proration (point 10).** For each report, consumption over the window
-  `[previous report, this report]` = the **drop in ROB**, split across the events
-  in that window **proportional to each event's duration**. This fills the form's
-  bunker-ROB (report totals) and event-ROB (per prorated event) tables. See
-  `aggregate.py`.
-- **Local state is required** because a trigger only fetches *new* rows — the
-  *previous* report (needed for the coverage window + opening ROB) is kept in
-  `state/<vessel>.json` and reused on the next trigger.
-- **Source-row export (point 8).** The exact CSV rows used for each report are
-  written to `output/<vessel>/source/<report>_<localtime>_<type>.csv` for the
-  analyst to verify.
+**Step 3 — For each new report (in `ReportingTime` order):**
+1. Coverage window = `(previous report, this report]`. The previous report comes
+   from the fetched data, or from the `last_report` snapshot in state if it's
+   older than the fetch window.
+2. Aggregate (`aggregate.py`): total per-fuel consumption = **sum of the reported
+   consumption** across the window; each event keeps its **own reported**
+   consumption; the **ROB drop is a validation figure only**. Distances are
+   window sums; noon-at-sea speed is the window average.
+3. Build the form object: map CSV columns → form fields, resolve the port
+   (UNLOCODE → name via SQL, carried forward from the last arrival), carry the
+   last cargo weight forward, snap selects, fill the bunker-ROB + event-ROB
+   tables.
+4. Encrypt → the code (AES, identical to the form's JS).
+5. **Email #1** → the code to `forms@geoserves.com`.
+6. **Email #2** (if `email.source_copy_to` / `SOURCE_COPY_TO` is set) → the raw
+   source-data **CSV attached**, to the analyst copy address.
+7. Write artifacts to `output/<vessel>/`: the code, the decrypted JSON, and (dry
+   run) the `.eml`; and the exact raw rows used to
+   `output/<vessel>/source/<report>_<localtime>_<type>.csv` (point 8).
+8. Advance the watermark to this report's `ReportingTime`, save the report
+   snapshot, and record its `Id`.
 
-Ports: UNLOCODE → name is resolved via the GeoPerform SQL Server
-(`ports.py`, creds in `.env`), cached to `state/ports_cache.json`, and falls back
-to the CSV `PortName` when the DB is unavailable.
+**Step 4 — Bunker reports.** From `fuels`, take BDN rows with `BdnDateTime >`
+the bunker watermark, group by `BdnDateTime`, and send one Bunker report each.
+
+**Step 5 — Persist state** (`state/<vessel>.json`): report watermark, BDN
+watermark, previous-report snapshot, processed IDs.
+
+### Why it can't miss data, and handles bursts (point 4)
+
+- **Catch-up by design.** `poll` processes *every* report with `ReportingTime >
+  watermark`, however many. If the API is down for days and then a week of
+  reports arrive at once, the next run sends them all (each its own email), in
+  submission order, and advances the watermark past each.
+- **`ReportingTime` is the right key.** A late/back-dated report submitted today
+  carries a recent `ReportingTime` even if its event `LocalTime` is days old, so
+  the fetch (windowed on `ReportingTime`) still pulls it. The watermark-derived
+  fetch start guarantees the rows are present even after a long outage.
+- **Proration stays correct across runs.** The previous report needed for a
+  report's window/opening ROB is kept in `state`, so a report processed in a
+  later run still prorates against the right predecessor — this is exactly the
+  "discharging shown on the last day" case (point 10): each day's row carries its
+  own reported consumption, and the events tile each report's window.
+- **Idempotent.** The watermark + processed IDs mean the same report is never
+  emailed twice, even if the fetch window overlaps previous runs.
+
+Ports: UNLOCODE → name via the GeoPerform SQL Server (`ports.py`, pure-Python
+`pymssql`, creds in `.env`), cached to `state/ports_cache.json`; falls back to
+the CSV `PortName`/UNLOCODE when the DB is unreachable.
 
 ## 6. The commands you'll actually use
 

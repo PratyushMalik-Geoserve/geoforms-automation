@@ -51,6 +51,16 @@ selection:
   # If more than one candidate exists for a day, prefer the LAST (latest) one.
   prefer: latest                 # "latest" | "earliest"
 
+# ---- Completeness (late-arriving data) ------------------------------------
+completeness:
+  # Batches arrive out of order by event date, so a report's predecessor/events
+  # can land days later. Send a report only once its window is COMPLETE (the
+  # timeline back to the previous report is contiguous). Hold incomplete ones and
+  # re-check each run; after hold_days, flag as STUCK for an analyst (never
+  # auto-send an incomplete report, since "send once" would drop the late events).
+  enabled: true
+  hold_days: 21
+
 # ---- Email ----------------------------------------------------------------
 email:
   # The recipient (forms@geoserves.com) is read from the form HTML by default.

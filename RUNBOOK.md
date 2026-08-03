@@ -260,6 +260,30 @@ the bunker watermark, group by `BdnDateTime`, and send one Bunker report each.
 **Step 5 — Persist state** (`state/<vessel>.json`): report watermark, BDN
 watermark, previous-report snapshot, processed IDs.
 
+### Late-arriving / out-of-order data — "complete-or-hold"
+
+The source stamps a whole submission **batch** with one `ReportingTime`, and
+batches arrive **out of order by event date** — an event for July-10 can be
+submitted July-27, *after* July-17's events are already in. So when a report is
+first seen, its predecessor report and/or some window events may not have
+arrived. With "send once", firing then would permanently drop them.
+
+So a report is sent **only when its window is COMPLETE**:
+
+- **Completeness signal.** Every row carries `DurationSinceLastReport` = the true
+  gap to its immediate predecessor. Walking the timeline back from the report, if
+  any `gap_to_previous_row > DurationSinceLastReport`, a row (predecessor report or
+  event) is missing → **incomplete**. (Verified: settled data → 0 gaps; a
+  mid-backfill snapshot correctly flags the hole.)
+- **Hold + re-check.** Incomplete reports are **held** and re-evaluated every run
+  (the fetch re-pulls a >`hold_days` window), and send **automatically** the
+  moment their missing pieces arrive in a later batch.
+- **Stuck → alert.** If a report is still incomplete after `hold_days` (default
+  **21**), it is **never auto-sent** — it's flagged `STUCK` in the run output and
+  an alert email goes to `email.source_copy_to`, so an analyst can chase the
+  vessel and re-run (or force-send). Config: `completeness.hold_days`.
+- **Sent-once.** State tracks `sent_ids`; a report is emailed exactly once.
+
 ### Why it can't miss data, and handles bursts (point 4)
 
 - **Catch-up by design.** `poll` processes *every* report with `ReportingTime >

@@ -77,7 +77,7 @@ def cmd_poll(args) -> int:
             )
             for r in results:
                 print_result(r)
-                failures += 0 if r.ok else 1
+                failures += 1 if (r.stuck or not r.ok) else 0
         except Exception as e:
             print(f"\n[FAIL] {vkey}: {e}")
             if args.debug:

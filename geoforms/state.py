@@ -22,15 +22,15 @@ STATE_DIR = REPO_ROOT / "state"
 
 @dataclass
 class VesselState:
-    last_reporting_time: str | None = None       # watermark (max ReportingTime)
-    processed_ids: list[str] = field(default_factory=list)   # recent, for dedup
+    last_reporting_time: str | None = None       # informational: max ReportingTime seen
+    sent_ids: list[str] = field(default_factory=list)   # reports actually DELIVERED (never re-send)
     last_report: dict[str, Any] | None = None    # snapshot for proration continuity
     last_bdn_time: str | None = None             # watermark for bunker (BdnDateTime)
 
     def to_json(self) -> dict:
         return {
             "last_reporting_time": self.last_reporting_time,
-            "processed_ids": self.processed_ids[-500:],   # cap
+            "sent_ids": self.sent_ids[-5000:],   # cap (years of daily reports)
             "last_report": self.last_report,
             "last_bdn_time": self.last_bdn_time,
         }
@@ -50,7 +50,7 @@ def load_state(vessel_key: str) -> VesselState:
         return VesselState()
     return VesselState(
         last_reporting_time=d.get("last_reporting_time"),
-        processed_ids=d.get("processed_ids") or [],
+        sent_ids=d.get("sent_ids") or d.get("processed_ids") or [],   # back-compat
         last_report=d.get("last_report"),
         last_bdn_time=d.get("last_bdn_time"),
     )

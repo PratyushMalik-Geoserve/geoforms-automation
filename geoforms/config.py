@@ -106,6 +106,13 @@ _DEFAULT_SETTINGS: dict[str, Any] = {
         "time_column_utc": "UniversalTimeCoordinated",
         "prefer": "latest",
     },
+    "completeness": {
+        # Send a report only once its window is COMPLETE (predecessor + all
+        # events present). Hold incomplete ones and re-check each run; after
+        # hold_days, flag as 'stuck' for an analyst (never auto-send incomplete).
+        "enabled": True,
+        "hold_days": 21,
+    },
     "email": {
         "trust_form_recipient": True,
         "subject_prefix": "Geoserve Forms",
@@ -132,6 +139,10 @@ class Settings:
     @property
     def selection(self) -> dict[str, Any]:
         return self.raw["selection"]
+
+    @property
+    def completeness(self) -> dict[str, Any]:
+        return self.raw.get("completeness", {"enabled": True, "hold_days": 21})
 
     @property
     def email(self) -> dict[str, Any]:

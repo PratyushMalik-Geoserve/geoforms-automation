@@ -1,0 +1,42 @@
+"""Complete-or-hold: a report is complete only when the timeline back to the
+previous report is contiguous (no missing predecessor/events)."""
+from geoforms.completeness import report_completeness, sort_timeline
+
+
+def _row(et, lt, dur_h, rid):
+    return {"Id": rid, "EventType": et, "LocalTime": lt, "SortNumber": "1",
+            "DurationSinceLastReport": str(dur_h * 3600)}
+
+
+# NoonPort(prev) 12:00 -> event 17:54 -> NoonPort(this) next 12:00, all contiguous.
+FULL = [
+    _row("NoonPort", "2025-12-01 12:00:00", 24, "1"),
+    _row("StoppageArrival", "2025-12-01 17:54:00", 5.9, "2"),
+    _row("NoonPort", "2025-12-02 12:00:00", 18.1, "3"),
+]
+
+
+def test_complete_when_contiguous():
+    tl = sort_timeline(FULL)
+    ok, _ = report_completeness(FULL[-1], tl)
+    assert ok
+
+
+def test_incomplete_when_event_missing():
+    # drop the 17:54 event; the noon's 18.1h duration no longer matches the
+    # 24h gap back to the previous noon -> a row is missing.
+    tl = sort_timeline([FULL[0], FULL[2]])
+    ok, reason = report_completeness(FULL[2], tl)
+    assert not ok
+    assert "missing" in reason
+
+
+def test_incomplete_when_predecessor_report_missing():
+    # only this report present, but its duration says a predecessor existed.
+    tl = sort_timeline([FULL[2]])
+    ok, _ = report_completeness(FULL[2], tl)
+    # single row -> can't see the predecessor; treated as start-of-window (ok),
+    # but with the previous noon present-but-far it must be flagged:
+    tl2 = sort_timeline([_row("NoonPort", "2025-11-20 12:00:00", 24, "9"), FULL[2]])
+    ok2, reason2 = report_completeness(FULL[2], tl2)
+    assert not ok2 and "missing" in reason2

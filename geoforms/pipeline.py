@@ -42,6 +42,8 @@ class RunResult:
     artifacts: dict[str, str] = field(default_factory=dict)
     verify_notes: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    held: bool = False      # complete-or-hold: waiting for late data (not an error)
+    stuck: bool = False     # incomplete past the hold window — needs an analyst
 
 
 def run_report(
@@ -250,61 +252,91 @@ def run_new_reports(
         dry_run = env_bool("DRY_RUN", settings.runtime.get("dry_run", True))
     st = load_state(vessel_key)
 
+    from datetime import date as _date
+
+    from .completeness import report_completeness, sort_timeline
+
+    hold_days = int(settings.completeness.get("hold_days", 21))
+    complete_gate = bool(settings.completeness.get("enabled", True))
+    today = _date.today()
+
     if do_fetch:
-        # Fetch back to (at least) the watermark (or --since) so a long API
-        # outage / manual backfill leaves no gap — not just the lookback window.
-        start = None
-        wm = _parse_dt(st.last_reporting_time) if st.last_reporting_time else None
-        if wm is not None:
-            start = (wm.date() - timedelta(days=1))
+        # Fetch a bit WIDER than the hold window (by ReportingTime) so a report
+        # about to be flagged STUCK is still re-pulled; also honour --since.
+        start = today - timedelta(days=hold_days + 7)
         if since:
             s = _parse_dt(since)
             if s is not None:
-                start = min(start, s.date()) if start else s.date()
-        fetch_vessel_data(vessel, settings, end=date.today(), start=start, fresh=True)
+                start = min(start, s.date())
+        fetch_vessel_data(vessel, settings, end=today, start=start, fresh=True)
 
     data_dir = settings.path("data_dir") / vessel.key
     if not data_dir.exists():
         return [RunResult(False, vessel.key, "-", "-", f"No data folder {data_dir}.")]
     store = Datastore.load(data_dir)
-    rows = store.rows("logabstractentries")
-    extra = [st.last_report] if st.last_report else []
+    all_rows = store.rows("logabstractentries")
+
+    # Timeline for the completeness check = all fetched rows + the stored
+    # previous-report snapshot (so the predecessor is present across runs).
+    tl = list(all_rows)
+    if st.last_report and not any(str(x.get("Id")) == str(st.last_report.get("Id")) for x in all_rows):
+        tl.append(st.last_report)
+    timeline = sort_timeline(tl)
 
     def rt(r):
         return str(r.get("ReportingTime") or r.get("LocalTime") or "")
 
-    reports = sorted((r for r in rows if C.is_report(r.get("EventType", ""))), key=rt)
-    processed = set(st.processed_ids)
+    def localdate(r):
+        d = _parse_dt(r.get("LocalTime"))
+        return d.date() if d else today
+
+    sent = set(st.sent_ids)
+    candidates = [r for r in sort_timeline(all_rows)
+                  if C.is_report(r.get("EventType", "")) and str(r.get("Id")) not in sent]
     if since:
-        # manual backfill: everything from `since`, skipping already-sent IDs
-        new = [r for r in reports if rt(r) >= since and str(r.get("Id")) not in processed]
-    elif st.last_reporting_time:
-        new = [r for r in reports if rt(r) > st.last_reporting_time and str(r.get("Id")) not in processed]
-    else:
-        # first run: only the most recent batch, to avoid emailing the whole history
-        maxrt = rt(reports[-1]) if reports else ""
-        cutoff = _minus_hours(maxrt, backfill_hours)
-        new = [r for r in reports if rt(r) >= cutoff]
+        s = _parse_dt(since)
+        if s is not None:
+            candidates = [r for r in candidates if localdate(r) >= s.date()]
     if limit:
-        new = new[:limit]
+        candidates = candidates[:limit]
+
+    _sm: dict[str, tuple] = {}
+
+    def spec_map(rkey):
+        if rkey not in _sm:
+            m = load_mapping(REPORT_MAPPINGS[rkey])
+            _sm[rkey] = (load_formspec(str(vessel.form_html), m.form_id), m)
+        return _sm[rkey]
 
     results: list[RunResult] = []
-    for r in new:
+    extra = [st.last_report] if st.last_report else []
+    stuck: list[RunResult] = []
+    for r in candidates:
         rkey = C.report_key(r.get("EventType", "")) or "noon"
-        mapping = load_mapping(REPORT_MAPPINGS[rkey])
-        spec = load_formspec(str(vessel.form_html), mapping.form_id)
         lt = str(r.get("LocalTime", ""))[:16].replace(":", "").replace(" ", "T")
         stem = f"{rkey}_{lt}_{r.get('EventType','')}"
-        msg = f"{r.get('EventType')} @ {r.get('LocalTime','')[:16]} (ReportingTime {rt(r)[:19]})"
-        res = _deliver(vessel, settings, rkey, r, store, spec, mapping, dry_run,
-                       stem=stem, message=msg, extra_rows=extra,
-                       source_rows=_window_rows(store, r))
-        results.append(res)
-        if res.ok:
-            st.last_reporting_time = max(st.last_reporting_time or "", rt(r))
-            st.processed_ids.append(str(r.get("Id")))
-            st.last_report = r                       # snapshot for next trigger
-            extra = [r]
+        complete, reason = report_completeness(r, timeline) if complete_gate else (True, "")
+        age = (today - localdate(r)).days
+        if complete:
+            spec, mapping = spec_map(rkey)
+            msg = f"{r.get('EventType')} @ {r.get('LocalTime','')[:16]}"
+            res = _deliver(vessel, settings, rkey, r, store, spec, mapping, dry_run,
+                           stem=stem, message=msg, extra_rows=extra,
+                           source_rows=_window_rows(store, r))
+            results.append(res)
+            if res.ok and not dry_run:
+                st.sent_ids.append(str(r.get("Id")))
+                st.last_report = r
+                st.last_reporting_time = max(st.last_reporting_time or "", rt(r))
+                extra = [r]
+        elif age > hold_days:
+            res = RunResult(True, vessel.key, rkey, stem,
+                            f"STUCK ({age}d old, still incomplete): {reason}", stuck=True)
+            results.append(res)
+            stuck.append(res)
+        else:
+            results.append(RunResult(True, vessel.key, rkey, stem,
+                                     f"HELD ({age}d, waiting for data): {reason}", held=True))
 
     # Bunker reports from new BDN rows (fuels.BdnDateTime watermark, point 4).
     if store.has("fuels"):
@@ -328,14 +360,19 @@ def run_new_reports(
                 if res.ok:
                     st.last_bdn_time = max(st.last_bdn_time or "", bdt)
 
-    # A dry run is a side-effect-free preview: do NOT advance the watermark, so
-    # it can be re-run and a later live run still sends those reports.
+    # Alert an analyst about reports stuck incomplete past the hold window
+    # (never auto-sent — they'd permanently drop the missing events).
+    if stuck:
+        _alert_stuck(vessel, settings, stuck, dry_run)
+
+    # A dry run is a side-effect-free preview: do NOT advance state, so it can be
+    # re-run and a later live run still sends those reports.
     if not dry_run:
         save_state(vessel_key, st)
     get_resolver().save()
     if not results:
         results.append(RunResult(True, vessel.key, "-", "-",
-                                 "No new reports since last watermark."))
+                                 "No new reports to send (all up to date)."))
     return results
 
 
@@ -349,11 +386,45 @@ def _minus_hours(ts: str, hours: float) -> str:
     return (dt - timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _alert_stuck(vessel, settings, stuck: list[RunResult], dry_run: bool) -> None:
+    hold = settings.completeness.get("hold_days", 21)
+    print(f"\n[ALERT] {len(stuck)} report(s) for {vessel.key} STUCK incomplete past {hold} days "
+          f"(NOT sent — need an analyst):")
+    for r in stuck:
+        print(f"        - {r.target}: {r.message}")
+    to = (env("SOURCE_COPY_TO", "") or settings.email.get("source_copy_to", "") or "").strip()
+    if dry_run or not to:
+        return
+    body = "\n".join(
+        [f"{len(stuck)} report(s) for {vessel.vessel_name} are STUCK incomplete past the "
+         f"{hold}-day hold window and were NOT sent (a predecessor report or event has not "
+         f"arrived from the vessel):", ""]
+        + [f"  - {r.target}: {r.message}" for r in stuck]
+        + ["", "Chase the vessel/client for the missing data, then re-run the poll — it will "
+           "send automatically once the report is complete."])
+    try:
+        from .graph_mailer import GraphConfig, GraphMailer
+        cfg = GraphConfig.from_env()
+        if not cfg.validate():
+            GraphMailer(cfg).send_mail(
+                to=to, subject=f"[ACTION] GeoForms stuck reports: {vessel.vessel_name}",
+                body=body, body_type="Text")
+    except Exception as e:
+        print(f"        (alert email failed: {e})")
+
+
 def print_result(r: RunResult) -> None:
-    head = "OK " if r.ok else "FAIL"
+    if r.stuck:
+        head = "STUCK"
+    elif r.held:
+        head = "HELD"
+    elif not r.ok:
+        head = "FAIL"
+    else:
+        head = "OK "
     print(f"\n[{head}] {r.vessel} / {r.report} / {r.target}")
     print(f"       {r.message}")
-    if not r.ok:
+    if not r.ok or r.held or r.stuck or not r.code:
         return
     print(f"       subject : {r.subject}")
     print(f"       to      : {r.recipient}")

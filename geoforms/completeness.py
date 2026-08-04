@@ -79,6 +79,23 @@ def report_completeness(report_row: dict, timeline: list[dict],
         steps += 1
         if steps > 2000:
             break
-    # reached the start of the fetched window with no gaps: the predecessor is
-    # simply older than the window; the window's own events are all present.
+    # Reached the earliest fetched row (k == 0) without hitting a preceding
+    # report. If that earliest row still has an unsatisfied predecessor — a
+    # positive DurationSinceLastReport with nothing before it — the report's
+    # window is anchored to a predecessor that HASN'T ARRIVED yet, so hold. This
+    # closes the cold-start / backfill hole where the first row seen looks like a
+    # genesis report but its real predecessor (and the in-window events) land in
+    # a later batch (e.g. a departure whose "shifting to sea" event and previous
+    # noon are submitted days later — sending early would drop that event's
+    # consumption forever). In steady state the pipeline seeds the timeline with
+    # the last SENT report (state snapshot), so the walk stops at that report
+    # above and never reaches here; a genuine first-ever report has a null/zero
+    # DurationSinceLastReport and is allowed through.
+    earliest = timeline[0]
+    dur0 = _dur(earliest)
+    if dur0 is not None and dur0 > tolerance_s:
+        return (False,
+                f"predecessor before {earliest.get('EventType')} @ "
+                f"{str(earliest.get('LocalTime'))[:16]} has not arrived "
+                f"(no earlier report anchors the window start)")
     return (True, "reached start of fetched window (no gaps)")

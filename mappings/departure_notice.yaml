@@ -21,9 +21,10 @@ fields:
   refugeportcall: {const: "No"}
   stsoperation: {const: "No"}
 
-  # A departure's condition is the leg it's STARTING (NextVoyageStage), not the
-  # just-completed VoyageStage. Verified vs the Excel (e.g. NextVoyageStage=ballast
-  # -> BALLAST). Falls back to VoyageStage if NextVoyageStage is blank.
+  # The builder overrides vesselcondition from cargo actually onboard (see
+  # _common.yaml). This binding is the fallback before any cargo figure appears:
+  # a departure's condition is the leg it's STARTING (NextVoyageStage), not the
+  # just-completed VoyageStage. Falls back to VoyageStage if NextVoyageStage blank.
   vesselcondition:
     source: [NextVoyageStage, VoyageStage]
     transform: map_values

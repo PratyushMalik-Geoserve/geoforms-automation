@@ -37,11 +37,15 @@ fields:
   # decimal minutes (23° 08.40' S) instead.
   latitude: {source: Latitude, transform: radians_to_lat, style: dms}
   longitude: {source: Longitude, transform: radians_to_lon, style: dms}
+  # Laden/Ballast. The builder OVERRIDES this from the cargo actually onboard
+  # (carried-forward TotalCargoWeight: >0 -> Laden) because VoyageStage is
+  # sometimes wrong (e.g. left "ballast" while 134k MT is aboard at month-end).
+  # This VoyageStage binding is the FALLBACK, used only until the first cargo
+  # figure appears in the fetch window.
   vesselcondition:
     source: VoyageStage
     transform: map_values
     values: {laden: Laden, Laden: Laden, ballast: Ballast, Ballast: Ballast}
-    verify: true
   withiniceedge: {source: IsInIceConditions, transform: bool_to_yesno}
   mainremarks: {source: Remarks}
   port:

@@ -41,6 +41,11 @@ _AUTO_TRANSFORM = {
 _IDENTITY = {"imo": "imo", "vesselName": "vessel_name", "vesselCode": "vessel_code",
              "clientName": "client_name"}
 
+# Cargo actually onboard above this (kg) => Laden, at/below => Ballast. Laden
+# legs here carry 60k+ MT while ballast legs are exactly 0, so any threshold in
+# between separates them; 1000 MT guards against small onboard constants.
+_LADEN_THRESHOLD_KG = 1_000_000.0
+
 
 @dataclass
 class BuildResult:
@@ -246,6 +251,26 @@ def _lookback_value(row: dict, rows: list[dict], column: str):
     return None
 
 
+def _report_lookback_value(row: dict, rows: list[dict], column: str):
+    """`column` from the most recent REPORT row (noon / arrival / departure)
+    strictly before this one with a non-empty value — the position reference the
+    analyst carries forward for in-port reports. Intervening NON-report events
+    (stoppage/shifting arrivals, bunkering) carry minor position drift and are
+    skipped: e.g. a berth noon takes the arrival fix, not a later shifting fix,
+    while a noon after a river transit takes the river fix. Falls back to the
+    plain most-recent non-empty value if no prior report carries one."""
+    rid, rlt = str(row.get("Id")), str(row.get("LocalTime"))
+    try:
+        i = next(k for k, r in enumerate(rows)
+                 if str(r.get("Id")) == rid and str(r.get("LocalTime")) == rlt)
+    except StopIteration:
+        i = len(rows) - 1
+    for k in range(i - 1, -1, -1):
+        if C.is_report(rows[k].get("EventType", "")) and not T.is_empty(rows[k].get(column)):
+            return rows[k].get(column)
+    return _lookback_value(row, rows, column)
+
+
 def _when_ok(cfg: dict, row: dict) -> bool:
     when = cfg.get("when")
     if not when:
@@ -320,7 +345,8 @@ def build_form_object(
     # use PortToPortUnlocode (that's a from-to route, not a port). Port is
     # optional/blank for a noon at sea.
     _src_sorted = None
-    if "port" in spec.fields or "cargoonboard" in spec.fields:
+    if any(f in spec.fields for f in ("port", "cargoonboard", "vesselcondition",
+                                      "latitude", "longitude")):
         _src_sorted = sorted(store.rows(mapping.source_table),
                              key=lambda r: (str(r.get("LocalTime", "")), str(r.get("SortNumber", ""))))
     if "port" in spec.fields:
@@ -341,6 +367,43 @@ def build_form_object(
         cargo = _lookback_value(row, _src_sorted, "TotalCargoWeight")
         if cargo is not None:
             fo["cargoonboard"] = T.kg_to_mt(cargo)
+
+    # 3d. Vessel condition (Laden/Ballast) from cargo actually onboard. The
+    # source VoyageStage is sometimes wrong (e.g. left at "ballast" while 134k MT
+    # is still aboard at month-end), so the analyst keys condition off cargo.
+    # Use the carried-forward TotalCargoWeight when known (>threshold -> Laden,
+    # else Ballast); fall back to the VoyageStage/NextVoyageStage value already
+    # in `fo` when no cargo figure has appeared yet in the fetch window.
+    if "vesselcondition" in spec.fields and _src_sorted is not None:
+        cargo = _lookback_value(row, _src_sorted, "TotalCargoWeight")
+        if not T.is_empty(cargo):
+            try:
+                laden = float(str(cargo).strip()) > _LADEN_THRESHOLD_KG
+            except (TypeError, ValueError):
+                laden = None
+            if laden is not None:
+                cond = "Laden" if laden else "Ballast"
+                fspec = spec.fields["vesselcondition"]
+                fo["vesselcondition"] = (snap_to_option(cond, fspec.options)
+                                         if fspec.is_select else cond)
+
+    # 3e. Position carry-forward for in-port reports. At berth/anchor the log row
+    # often has no Latitude/Longitude of its own (blank in the extract); the
+    # analyst repeats the arrival fix (the berth position). When the row's own
+    # position is blank, carry forward the most recent ARRIVAL position at/before
+    # this report. At sea the row always carries its own fix, so `fld in fo` is
+    # already true there and this is a no-op.
+    if _src_sorted is not None:
+        for fld, col, fn in (("latitude", "Latitude", T.radians_to_lat),
+                             ("longitude", "Longitude", T.radians_to_lon)):
+            if fld in spec.fields and fld not in fo:
+                raw = _report_lookback_value(row, _src_sorted, col)
+                if raw is not None:
+                    fm = mapping.fields.get(fld)
+                    style = (fm.params.get("style") if fm and fm.params else None) or "dms"
+                    val = fn(raw, style=style)
+                    if val is not None:
+                        fo[fld] = val
 
     # 4. tables.
     tables_filled: dict[str, int] = {}
@@ -368,27 +431,40 @@ def build_form_object(
             for tname, rows in to_form_tables(agg, table_names, fo.get("location", "")).items():
                 fo[tname] = rows
                 tables_filled[tname] = len(rows)
-            # "Since last report" cumulative distance/speed = window sums (they
-            # span the intervening event rows, not just the report row's segment).
-            # In port the vessel isn't making way, so the analyst leaves distance
-            # and speed blank — suppress them there.
-            # Distance is cumulative (window sum); speed stays the report
-            # segment's own value (from the _common mapping) — a window-average
-            # speed would wrongly include port idle time on departures.
-            if fo.get("location") == "In Port":
-                for fld in ("observeddistancesincelastreport", "enginedistance"):
+            # "Since last report" cumulative distance = window sums (they span the
+            # intervening event rows). At BERTH the window still sums the approach
+            # passage, but the analyst attributes that distance to the passage
+            # reports and leaves the berth noon blank — so suppress distance for
+            # in-port berth noons (NoonPort/NoonStoppage). A river/canal transit
+            # (NoonRiver) IS actively making way, so it keeps its distance. Also
+            # drop a zero distance (e.g. a stationary arrival) that the analyst
+            # leaves blank.
+            berth = fo.get("location") == "In Port" and row.get("EventType") != "NoonRiver"
+            for fld, dval in (("observeddistancesincelastreport", agg.obs_distance_nm),
+                              ("enginedistance", agg.engine_distance_nm)):
+                if fld not in spec.fields:
+                    continue
+                if berth or dval is None or dval <= 0.05:
                     fo.pop(fld, None)
-            else:
-                if "observeddistancesincelastreport" in spec.fields and agg.obs_distance_nm is not None:
-                    fo["observeddistancesincelastreport"] = f"{agg.obs_distance_nm:.2f}"
-                if "enginedistance" in spec.fields and agg.engine_distance_nm is not None:
-                    fo["enginedistance"] = f"{agg.engine_distance_nm:.2f}"
-                # A noon-at-sea's Obs Speed is the PERIOD AVERAGE (window distance
-                # / window duration). Arrivals/departures keep their own segment
-                # speed (a window average would wrongly include port idle time).
-                if fo.get("location") == "At Sea" and "reportedspeed" in spec.fields \
-                        and agg.obs_speed_kn is not None:
-                    fo["reportedspeed"] = f"{agg.obs_speed_kn:.2f}"
+                else:
+                    fo[fld] = f"{dval:.2f}"
+            # A noon-at-sea's Obs Speed is the PERIOD AVERAGE (window distance /
+            # window duration). Arrivals/departures keep their own segment speed
+            # (a window average would wrongly include port idle time).
+            if fo.get("location") == "At Sea" and "reportedspeed" in spec.fields \
+                    and agg.obs_speed_kn is not None:
+                fo["reportedspeed"] = f"{agg.obs_speed_kn:.2f}"
+            # Arrival/departure Obs Speed = the segment's own reported average
+            # speed (AverageSpeedSinceLastReport, m/s -> kn). Prefer it over the
+            # _common distance/duration binding: the crew sometimes leave
+            # DistanceOverGround at a placeholder (e.g. exactly 10 nm) while the
+            # reported average speed is correct, and the analyst keys Obs Speed
+            # off the reported average.
+            if C.report_key(row.get("EventType", "")) in ("arrival", "departure") \
+                    and "reportedspeed" in spec.fields:
+                kn = T.knots_from_m_s(row.get("AverageSpeedSinceLastReport"))
+                if kn is not None:
+                    fo["reportedspeed"] = kn
         except Exception as e:
             warnings.append(f"proration/aggregate: {e}")
 

@@ -32,11 +32,22 @@ def test_incomplete_when_event_missing():
 
 
 def test_incomplete_when_predecessor_report_missing():
-    # only this report present, but its duration says a predecessor existed.
+    # Only this report present, but its DurationSinceLastReport says a predecessor
+    # existed 18.1h earlier. Even though it's the sole row (window start), it must
+    # be HELD — its predecessor simply hasn't arrived (cold-start / backfill hole).
     tl = sort_timeline([FULL[2]])
-    ok, _ = report_completeness(FULL[2], tl)
-    # single row -> can't see the predecessor; treated as start-of-window (ok),
-    # but with the previous noon present-but-far it must be flagged:
+    ok, reason = report_completeness(FULL[2], tl)
+    assert not ok and "not arrived" in reason
+    # With the previous noon present-but-far it must also be flagged:
     tl2 = sort_timeline([_row("NoonPort", "2025-11-20 12:00:00", 24, "9"), FULL[2]])
     ok2, reason2 = report_completeness(FULL[2], tl2)
     assert not ok2 and "missing" in reason2
+
+
+def test_genuine_first_report_is_complete():
+    # A true first-ever report has no predecessor -> null/zero DurationSinceLastReport.
+    # It is allowed through (nothing to wait for) even as the sole row.
+    first = _row("NoonPort", "2025-12-01 12:00:00", 0, "1")
+    first["DurationSinceLastReport"] = ""      # no predecessor recorded
+    ok, _ = report_completeness(first, sort_timeline([first]))
+    assert ok

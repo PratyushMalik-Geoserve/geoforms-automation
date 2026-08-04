@@ -218,6 +218,19 @@ def speed_from_m_s(value: Any, precision: int | None = 2, **_) -> str | None:
     return _fmt_number((dist / dur) * 3600.0 / NM_IN_METRES, precision)
 
 
+@register("knots_from_m_s")
+def knots_from_m_s(value: Any, precision: int | None = 2, **_) -> str | None:
+    """Speed in knots from a single reported average speed in m/s.
+    m/s * 3600 / 1852 = knots. Used for the arrival/departure Obs Speed
+    (AverageSpeedSinceLastReport), which the crew report directly and which the
+    analyst trusts over distance/duration when DistanceOverGround is left at a
+    placeholder (e.g. exactly 10 nm)."""
+    n = _to_float(value)
+    if n is None:
+        return None
+    return _fmt_number(n * 3600.0 / NM_IN_METRES, precision)
+
+
 @register("extract_percent")
 def extract_percent(value: Any, **_) -> str | None:
     """Number before a '%'. 'ME1 : 32%' -> '32'. Falls back to the last number."""

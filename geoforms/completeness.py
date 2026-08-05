@@ -45,7 +45,48 @@ def report_completeness(report_row: dict, timeline: list[dict],
     """`timeline` = ALL fetched logabstract rows (any EventType, incl. the state
     snapshot) sorted by LocalTime. Returns (complete, reason).
 
-    Walks the chain BACKWARD from the report using each row's DurationSinceLastReport
+    A report is complete only when BOTH hold:
+      1. its predecessor chain is contiguous (no missing predecessor report/event);
+      2. every cargo operation overlapping its window has been reported — a cargo op
+         is only reported on its closing Departure event, so an open berth call means
+         the Loading/Discharging events aren't final yet.
+    Either failing -> hold (never send incomplete, since 'send once' would drop the
+    late events)."""
+    ok, reason = _timeline_contiguous(report_row, timeline, tolerance_s)
+    if not ok:
+        return ok, reason
+    return _cargo_op_complete(report_row, timeline)
+
+
+def _cargo_op_complete(report_row: dict, timeline: list[dict]) -> tuple[bool, str]:
+    """A berth call's cargo operation (Loading/Discharging) is reported only on the
+    closing Departure event that carries its commence/completion. So if the most
+    recent berth Arrival at/before this report has no Departure after it anywhere in
+    the timeline, the op is still open -> the report's cargo events would be missing
+    or mis-typed -> hold until that Departure arrives."""
+    rt = _dt(report_row)
+    if rt is None:
+        return (True, "")
+    last_arrival = None
+    for r in timeline:
+        t = _dt(r)
+        if t is not None and t <= rt and r.get("EventType") == "Arrival":
+            if last_arrival is None or t > last_arrival:
+                last_arrival = t
+    if last_arrival is None:
+        return (True, "")                     # not on a berth call
+    for r in timeline:
+        t = _dt(r)
+        if t is not None and t > last_arrival and r.get("EventType") == "Departure":
+            return (True, "")                 # the call closed -> cargo op reported
+    return (False,
+            f"cargo op for the berth call since {last_arrival:%Y-%m-%d %H:%M} is not "
+            f"yet reported (its closing Departure hasn't arrived)")
+
+
+def _timeline_contiguous(report_row: dict, timeline: list[dict],
+                         tolerance_s: int = TOLERANCE_S) -> tuple[bool, str]:
+    """Walks the chain BACKWARD from the report using each row's DurationSinceLastReport
     (the true gap to its immediate predecessor). At every step the immediate
     predecessor must actually be present (gap == duration). This catches a missing
     predecessor REPORT as well as a missing event — a gap means the row that

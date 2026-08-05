@@ -18,7 +18,7 @@ CLASSIFICATION: dict[str, tuple[str | None, str]] = {
     "NoonSea":                 ("Noon At Sea",                      "report"),
     "EndOfSeaPassage":         ("Arrival",                          "report"),
     "StoppageArrival":         ("Shifting to Anchorage",            "event"),
-    "StoppageDeparture":       ("Idle in Port",                     "event"),
+    "StoppageDeparture":       ("Idle In Port",                     "event"),
     "Arrival":                 ("Shifting to Berth",                "event"),
     "NoonPort":                ("Noon In Port",                     "report"),
     "NoonRiver":               ("Noon In Port",                     "report"),

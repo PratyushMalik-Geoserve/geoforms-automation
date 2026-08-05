@@ -21,6 +21,7 @@ from typing import Any
 
 from . import classification as C
 from . import transforms as T
+from .eventdata import parse_event_report_data
 
 # Per-fuel ROB column (validation) + per-use consumption columns (kg -> MT).
 FUEL_SPEC = [
@@ -51,6 +52,53 @@ class FuelLine:
     rob_end: float | None = None       # MT (validation: closing ROB / Remaining)
     uses: dict[str, float] = field(default_factory=dict)   # reported MT per use
     consumption: float = 0.0           # reported total MT
+
+
+@dataclass
+class CargoOp:
+    """A Loading/Discharging operation, reported once on its completion event but
+    spanning one or more report windows (sliced per report). Times are LOCAL."""
+    name: str                 # "Loading" | "Discharging"
+    commence: datetime | None
+    completion: datetime | None
+    event_id: str = ""
+
+
+def collect_cargo_ops(store) -> list[CargoOp]:
+    """Parse every eventreports.EventReportData.CargoOperations for this vessel.
+    Cargo ops live only on the COMPLETION (Departure) event, carry a commence +
+    completion datetime, and each spans several reports. Loading vs Discharging is
+    taken from the completion row's AeConsumptionUsedFor / TotalCargoWeight. Cached
+    on the store so repeated report builds don't re-parse every blob."""
+    cached = getattr(store, "_cargo_ops_cache", None)
+    if cached is not None:
+        return cached
+    ops: list[CargoOp] = []
+    if store.has("eventreports"):
+        la_by_eid = {str(r.get("EventId")): r for r in store.rows("logabstractentries")}
+        for er in store.rows("eventreports"):
+            data = parse_event_report_data(er.get("EventReportData"))
+            co = data.get("CargoOperations")
+            if not isinstance(co, dict):
+                continue
+            c1 = co.get("CommenceOfCargoOperationLt")
+            c2 = co.get("CompletionOfCargoOperationLt")
+            if not c1 or not c2:
+                continue
+            lar = la_by_eid.get(str(er.get("Id")), {})
+            name = C.cargo_op_name(lar.get("AeConsumptionUsedFor"),
+                                   _to_float_or_none(lar.get("TotalCargoWeight"))) or "Loading"
+            ops.append(CargoOp(name=name, commence=T._parse_dt(str(c1)),
+                               completion=T._parse_dt(str(c2)), event_id=str(er.get("Id"))))
+    try:
+        store._cargo_ops_cache = ops
+    except Exception:
+        pass
+    return ops
+
+
+def _to_float_or_none(v):
+    return None if T.is_empty(v) else T._to_float(v)
 
 
 @dataclass
@@ -121,8 +169,32 @@ def _row_uses(row: dict, fuel_spec: list[dict]) -> dict[str, dict[str, float]]:
     return out
 
 
+def _maneuver_label(a: datetime, b: datetime, event_at: dict) -> tuple[str | None, dict | None]:
+    """Label a non-cargo (gap) segment [a, b] from the event row that bounds it.
+    A segment ENDING at an arrival is the approach; one STARTING at a departure is
+    the run out to sea; sitting at a berth/anchorage after arriving is idle. Returns
+    (None, None) when nothing bounds it (e.g. a plain sea passage) so the caller can
+    decide (in-port reports fall back to Idle In Port; at-sea reports emit nothing)."""
+    end_ev = event_at.get(b)
+    if end_ev is not None:
+        et = end_ev.get("EventType")
+        if et == "Arrival":
+            return "Shifting to Berth", end_ev
+        if et == "StoppageArrival":
+            return "Shifting to Anchorage", end_ev
+    start_ev = event_at.get(a)
+    if start_ev is not None:
+        et = start_ev.get("EventType")
+        if et == "Departure":
+            return "Shifting from Last Berth to Sea", start_ev
+        if et in ("Arrival", "StoppageDeparture"):     # sitting in port after arriving
+            return "Idle In Port", None
+    return None, None
+
+
 def aggregate_report(report_row: dict, all_rows: list[dict],
-                     fuel_spec: list[dict] | None = None) -> ReportAggregate:
+                     fuel_spec: list[dict] | None = None,
+                     cargo_ops: list[CargoOp] | None = None) -> ReportAggregate:
     fuel_spec = fuel_spec or FUEL_SPEC
     rows = sorted(all_rows, key=lambda r: (str(r.get("LocalTime", "")), str(r.get("SortNumber", ""))))
 
@@ -163,43 +235,72 @@ def aggregate_report(report_row: dict, all_rows: list[dict],
                 "rob_drop": round((rob_start - rob_end), 3) if rob_start is not None else None,
             }
 
-    # ---- events = each event-kind segment keeps its OWN reported cons ------ #
-    def fmt_dt(dt):
-        return dt.strftime("%Y-%m-%dT%H:%M:%S") + T._offset_str(offset) if dt else None
-
+    # ---- events: a CONTINUOUS partition of the window on the LOCAL timeline - #
+    # Cargo operations (reported once on a later completion event, so one op spans
+    # several reports) occupy their slice as Loading/Discharging; the remaining
+    # gaps are the maneuvering/idle segments, each labelled from the event row that
+    # bounds it (Arrival -> Shifting to Berth, Departure -> Shifting from Last
+    # Berth to Sea, StoppageArrival -> Shifting to Anchorage, else Idle In Port).
+    # Segments never overlap and each window row's consumption lands in exactly
+    # one of them.
     events: list[EventLine] = []
-    prev_row = prev_report
-    prev_t = cov_start
-    ev_segments = [r for r in window if C.is_event(r.get("EventType", ""))]
-    have_events = bool(ev_segments)
-
-    for r in window:
-        t = _local_dt(r)
-        et = r.get("EventType", "")
-        is_ev = C.is_event(et)
-        is_rep_tail = (r is report_row)
-        # the report's own tail segment becomes a cargo event (Loading/Discharging)
-        cargo = C.cargo_op_name(r.get("AeConsumptionUsedFor"), _num(r, "TotalCargoWeight")) if is_rep_tail else None
-        include = is_ev or (is_rep_tail and cargo and have_events)
-        if include:
-            name = C.geoforms_name(et) if is_ev else cargo
-            uses_by_fuel = _row_uses(r, fuel_spec)
+    in_port_report = C.location_for(report_row.get("EventType", "")) == "In Port"
+    if cov_start is not None and cov_end is not None and cov_end > cov_start:
+        event_at: dict[datetime, dict] = {}
+        for r in window:
+            if C.is_event(r.get("EventType", "")):
+                t = _local_dt(r)
+                if t is not None and cov_start <= t <= cov_end:
+                    event_at[t] = r
+        cargo_slices = []
+        for op in (cargo_ops or []):
+            if op.commence is None or op.completion is None:
+                continue
+            s, e = max(op.commence, cov_start), min(op.completion, cov_end)
+            if s < e:
+                cargo_slices.append((s, e, op.name))
+        bounds = {cov_start, cov_end}
+        bounds.update(event_at)
+        for s, e, _ in cargo_slices:
+            bounds.update((s, e))
+        ordered = sorted(bounds)
+        for a, b in zip(ordered, ordered[1:]):
+            if b <= a:
+                continue
+            mid = a + (b - a) / 2
+            cargo = next((nm for (s, e, nm) in cargo_slices if s <= mid < e), None)
+            if cargo:
+                name, ev_row = cargo, None
+            else:
+                name, ev_row = _maneuver_label(a, b, event_at)
+                if name is None:
+                    # a plain sea passage carries no in-port event; an unlabelled
+                    # gap inside an in-port report is the vessel sitting idle.
+                    if not in_port_report:
+                        continue
+                    name = "Idle In Port"
             ev = EventLine(
-                name=name or et, csv_event_type=et,
-                start_dt=prev_t, end_dt=t,
-                start_lat=T.radians_to_lat(_num(prev_row, "Latitude"), style="dms") if prev_row else None,
-                start_lon=T.radians_to_lon(_num(prev_row, "Longitude"), style="dms") if prev_row else None,
-                end_lat=T.radians_to_lat(_num(r, "Latitude"), style="dms"),
-                end_lon=T.radians_to_lon(_num(r, "Longitude"), style="dms"),
-                obs_distance=((_num(r, "DistanceOverGround") or 0) / 1852.0) or None,
-                duration_h=round(((t - prev_t).total_seconds() / 3600.0), 2) if (t and prev_t) else 0.0,
+                name=name,
+                csv_event_type=(ev_row.get("EventType") if ev_row else "CargoOperation"),
+                start_dt=a, end_dt=b,
+                end_lat=T.radians_to_lat(_num(ev_row, "Latitude"), style="dms") if ev_row else None,
+                end_lon=T.radians_to_lon(_num(ev_row, "Longitude"), style="dms") if ev_row else None,
+                obs_distance=(((_num(ev_row, "DistanceOverGround") or 0) / 1852.0) or None) if ev_row else None,
+                duration_h=round((b - a).total_seconds() / 3600.0, 2),
             )
+            acc: dict[str, dict[str, float]] = {}
+            for r in window:
+                rt = _local_dt(r)
+                if rt is not None and a < rt <= b:
+                    for ftype, uses in _row_uses(r, fuel_spec).items():
+                        for use, mt in uses.items():
+                            d = acc.setdefault(ftype, {})
+                            d[use] = round(d.get(use, 0.0) + mt, 3)
             for fs in fuel_spec:
-                u = uses_by_fuel[fs["type"]]
+                u = acc.get(fs["type"])
                 if u:
                     ev.fuels.append(FuelLine(fs["type"], uses=u, consumption=round(sum(u.values()), 3)))
             events.append(ev)
-        prev_row, prev_t = r, t
 
     # "since last report" cumulative distances/speed = window sums (not the
     # single report-row value, which only covers the last segment).
@@ -249,11 +350,15 @@ def _bunker_rows(agg: ReportAggregate) -> list[dict]:
     return rows
 
 
-def _event_rows(agg: ReportAggregate) -> list[dict]:
+def _event_rows(agg: ReportAggregate, at_sea: bool) -> list[dict]:
+    # The event-type field + its nested bunker table are named differently for the
+    # at-sea vs in-port event tables (gsatseaeventtypes / gsinporteventtypes).
     off = agg.offset_min
+    type_key = "gsatseaeventtypes" if at_sea else "gsinporteventtypes"
+    sub_key = type_key + "bunkerrobdetails"
     out = []
     for e in agg.events:
-        obj = {"gsatseaeventtypes": e.name,
+        obj = {type_key: e.name,
                "startTime": _fmt_dt(e.start_dt, off), "endTime": _fmt_dt(e.end_dt, off)}
         if e.obs_distance:
             obj["observeddistance"] = _fmt(e.obs_distance)
@@ -272,7 +377,7 @@ def _event_rows(agg: ReportAggregate) -> list[dict]:
             if len(fr) > 1:
                 sub.append(fr)
         if sub:
-            obj["gsatseaeventtypesbunkerrobdetails"] = sub
+            obj[sub_key] = sub
         out.append({k: v for k, v in obj.items() if v is not None})
     return out
 
@@ -294,6 +399,6 @@ def to_form_tables(agg: ReportAggregate, table_names: set[str], location: str) -
     if bunker and (rows := _bunker_rows(agg)):
         out[bunker] = rows
     event = pick("atseaeventrobdetails", "inporteventrobdetails")
-    if event and (rows := _event_rows(agg)):
+    if event and (rows := _event_rows(agg, at_sea=event == "atseaeventrobdetails")):
         out[event] = rows
     return out

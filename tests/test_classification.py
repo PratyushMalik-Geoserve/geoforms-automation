@@ -24,7 +24,7 @@ def test_location():
 def test_geoforms_names():
     assert C.geoforms_name("StoppageArrival") == "Shifting to Anchorage"
     assert C.geoforms_name("Arrival") == "Shifting to Berth"
-    assert C.geoforms_name("StoppageDeparture") == "Idle in Port"
+    assert C.geoforms_name("StoppageDeparture") == "Idle In Port"
 
 
 def test_cargo_op():

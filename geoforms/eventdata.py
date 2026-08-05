@@ -16,6 +16,7 @@ from __future__ import annotations
 import datetime
 import json
 import zoneinfo
+from functools import lru_cache
 from typing import Any
 
 # Restricted namespace for eval-ing the Python-repr form (no real builtins, but
@@ -42,16 +43,11 @@ for _t in ("float64", "float32", "float16", "int64", "int32", "int16", "int8",
     _REPR_NS.setdefault(_t, None)
 
 
-def parse_event_report_data(raw: Any) -> dict:
-    """Return the blob as a dict. Accepts a dict (already parsed), a JSON string,
-    or a Python-repr string. Returns {} on failure/empty."""
-    if raw is None or (isinstance(raw, float)):
-        return {}
-    if isinstance(raw, dict):
-        return raw
-    s = str(raw).strip()
-    if not s or s.lower() in ("nan", "none", "null"):
-        return {}
+@lru_cache(maxsize=2048)
+def _parse_str(s: str) -> dict:
+    """Parse one blob string -> dict. Memoized: the same ~100 event blobs are
+    read many times per run (once per report build), and eval-ing a 30 KB Python-
+    repr each time is the bottleneck. Callers must treat the result as read-only."""
     # 1. clean JSON (what this project's fetch writes)
     if s[0] in "{[":
         try:
@@ -65,6 +61,19 @@ def parse_event_report_data(raw: Any) -> dict:
         return obj if isinstance(obj, dict) else {}
     except Exception:
         return {}
+
+
+def parse_event_report_data(raw: Any) -> dict:
+    """Return the blob as a dict. Accepts a dict (already parsed), a JSON string,
+    or a Python-repr string. Returns {} on failure/empty. Read-only result."""
+    if raw is None or (isinstance(raw, float)):
+        return {}
+    if isinstance(raw, dict):
+        return raw
+    s = str(raw).strip()
+    if not s or s.lower() in ("nan", "none", "null"):
+        return {}
+    return _parse_str(s)
 
 
 def get_path(obj: Any, path: str) -> Any:

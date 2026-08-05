@@ -1,5 +1,6 @@
 """Proration engine: reported consumption is the source of truth; ROB validates."""
-from geoforms.aggregate import aggregate_report
+from geoforms.aggregate import CargoOp, aggregate_report
+from geoforms.transforms import _parse_dt
 
 
 def _row(et, lt, utc, hfo_rob, me=0.0, ae=0.0, rid="0", used_for=None):
@@ -35,15 +36,31 @@ def test_total_is_reported_consumption_not_rob():
     assert vlsfo.rob_start == 521.68 and vlsfo.rob_end == 512.68
 
 
-def test_events_keep_their_own_reported_consumption():
-    agg = aggregate_report(ROWS[-1], ROWS)
+def test_events_are_a_continuous_partition_with_cargo():
+    # a discharging op reported later, covering the in-port tail [08:30 -> 12:00]
+    ops = [CargoOp(name="Discharging",
+                   commence=_parse_dt("2025-12-02 08:30:00+00:00"),
+                   completion=_parse_dt("2025-12-02 12:00:00+00:00"))]
+    agg = aggregate_report(ROWS[-1], ROWS, cargo_ops=ops)
     names = [e.name for e in agg.events]
+    # gaps are labelled from the bounding events; the cargo slice is Discharging
     assert names == ["Shifting to Anchorage", "Shifting to Berth", "Discharging"]
-    hfo = {e.name: next(f.consumption for f in e.fuels if f.fuel_type == "VLSFO") for e in agg.events}
+    hfo = {e.name: next((f.consumption for f in e.fuels if f.fuel_type == "VLSFO"), 0.0)
+           for e in agg.events}
     assert hfo["Shifting to Anchorage"] == 0.4     # its OWN reported value
     assert hfo["Shifting to Berth"] == 4.3
     assert hfo["Discharging"] == 1.5
     assert round(sum(hfo.values()), 2) == 6.2      # events sum to the report total
+    # the events tile the window with no gaps or overlaps
+    for a, b in zip(agg.events, agg.events[1:]):
+        assert a.end_dt == b.start_dt
+
+
+def test_events_without_cargo_are_maneuvering_only():
+    agg = aggregate_report(ROWS[-1], ROWS)               # no cargo ops supplied
+    names = [e.name for e in agg.events]
+    # the tail with no cargo op is idle, not a cargo op
+    assert names == ["Shifting to Anchorage", "Shifting to Berth", "Idle In Port"]
 
 
 def test_offset_from_local_minus_utc():

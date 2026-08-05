@@ -44,6 +44,22 @@ def test_incomplete_when_predecessor_report_missing():
     assert not ok2 and "missing" in reason2
 
 
+def test_held_until_cargo_op_closes():
+    # Vessel berths (Arrival) then a noon while still alongside: its Loading/
+    # Discharging can't be known until the closing Departure is reported -> hold.
+    rows = [
+        _row("EndOfSeaPassage", "2025-12-01 16:00:00", 24, "1"),
+        _row("Arrival",         "2025-12-01 20:00:00", 4,  "2"),
+        _row("NoonPort",        "2025-12-02 12:00:00", 16, "3"),
+    ]
+    ok, reason = report_completeness(rows[-1], sort_timeline(rows))
+    assert not ok and "cargo op" in reason
+    # once the berth call closes (Departure reported), the report is complete.
+    closed = rows + [_row("Departure", "2025-12-02 18:00:00", 6, "4")]
+    ok2, _ = report_completeness(rows[-1], sort_timeline(closed))
+    assert ok2
+
+
 def test_genuine_first_report_is_complete():
     # A true first-ever report has no predecessor -> null/zero DurationSinceLastReport.
     # It is allowed through (nothing to wait for) even as the sole row.

@@ -54,7 +54,7 @@ Run these from inside the repo folder. `PY` below = your Python
 | # | Check | Command | What "good" looks like |
 |---|-------|---------|------------------------|
 | A1 | Python + deps installed | `python -c "import delta_sharing, cryptography, yaml, msal; print('ok')"` | prints `ok` |
-| A2 | Tests pass (incl. the encryption parity test) | `python -m pytest -q` | `19 passed` |
+| A2 | Tests pass (incl. the encryption parity test) | `python -m pytest -q` | `41 passed` |
 | A3 | Vessels are configured | `python -m geoforms list` | lists `eagle_passos` + its reports |
 | A4 | The form is found & parsed | `python -m geoforms explain --vessel eagle_passos --report noon --date 2026-07-13` | prints the field table (Part C) |
 | A5 | A full dry run works | `python -m geoforms run --vessel eagle_passos --report noon --date 2026-07-13 --dry-run` | `[OK ]`, writes files to `output/` |
@@ -215,31 +215,40 @@ The automation entry point is **`poll`** (Task Scheduler runs
 `scripts/run_daily.ps1`, which calls `python -m geoforms poll --vessel all
 --fetch --send`). What happens each day, per vessel:
 
-**Step 1 — Fetch (incremental, gap-proof).** Reads the watermark from
-`state/<vessel>.json`, then downloads from Databricks Delta Sharing filtered to
-this vessel's `ShipId` and a trailing time window. The window **starts at the
-earlier of** `today − lookback_days` (default 3) **or the watermark date − 1
-day**, and ends today — so even after a multi-day API outage nothing is missed.
-Per-table incremental key: `logabstractentries` = **`ReportingTime`** (when a
-report was *submitted/received*), `fuels` = **`BdnDateTime`**. CSVs land in
-`data/<vessel>/`, overwriting the window.
+**Step 1 — Fetch (incremental, gap-proof).** Downloads from Databricks Delta
+Sharing filtered to this vessel's `ShipId` and a trailing time window. The window
+**ends today and starts `hold_days + 7` days back (≈28 days)** so any report still
+inside the hold window is re-pulled every run (nothing is missed after an outage);
+`--since` extends the start further back for a manual backfill. Per-table
+incremental key: `logabstractentries` = **`ReportingTime`** (when a report was
+*submitted/received*), `fuels` = **`BdnDateTime`**. CSVs land in `data/<vessel>/`,
+overwriting the window; every fetch is also archived day-wise under
+`data/<vessel>/_archive/`.
 
 **Step 2 — Find the NEW reports.** From `logabstractentries`, take the **report**
-rows whose `ReportingTime > watermark` and whose `Id` isn't already processed.
-Only reports trigger emails: `NoonSea`/`NoonPort`/`NoonRiver`/`NoonStoppage` →
-Noon, `EndOfSeaPassage` → Arrival, `BeginOfSeaPassage` → Departure. Everything
-else (`Arrival`, `Departure`, `Stoppage*`, cargo ops, fuel changeover) is an
-**event** that gets folded into a report — it never emails on its own
+rows whose `Id` isn't already in the sent-list (`sent_ids`); `--since` bounds them
+by local (event) date for a manual backfill. Only reports trigger emails:
+`NoonSea` → Noon At Sea, `NoonPort`/`NoonRiver`/`NoonStoppage` → Noon In Port,
+`EndOfSeaPassage` → Arrival, `BeginOfSeaPassage` → Departure. Everything else
+(`Arrival`, `Departure`, `StoppageArrival`, `StoppageDeparture`, fuel changeover)
+is an **event** folded into a report's event table, and `Bunkering` is ignored
+(the Bunker report comes from the `fuels` table) — none email on their own
 (`classification.py`).
 
 **Step 3 — For each new report (in `ReportingTime` order):**
 1. Coverage window = `(previous report, this report]`. The previous report comes
    from the fetched data, or from the `last_report` snapshot in state if it's
    older than the fetch window.
-2. Aggregate (`aggregate.py`): total per-fuel consumption = **sum of the reported
-   consumption** across the window; each event keeps its **own reported**
-   consumption; the **ROB drop is a validation figure only**. Distances are
-   window sums; noon-at-sea speed is the window average.
+2. Aggregate (`aggregate.py`): the report total per fuel = **sum of the reported
+   consumption** across the window (the **ROB drop is a validation figure only**).
+   The event table is a **continuous, non-overlapping partition** of the window on
+   the vessel's **local** timeline: cargo operations (Loading/Discharging) are read
+   from `eventreports.EventReportData.CargoOperations` — reported once on their
+   **closing Departure** event and **sliced into every report window they span** —
+   and the remaining gaps are labelled from the bounding event rows (`Arrival`→
+   Shifting to Berth, `Departure`→Shifting from Last Berth to Sea, `StoppageArrival`
+   →Shifting to Anchorage, else Idle In Port). Distances are window sums;
+   noon-at-sea speed is the window average.
 3. Build the form object: map CSV columns → form fields, resolve the port
    (UNLOCODE → name via SQL, carried forward from the last arrival), carry the
    last cargo weight forward, snap selects, fill the bunker-ROB + event-ROB
@@ -275,6 +284,16 @@ So a report is sent **only when its window is COMPLETE**:
   any `gap_to_previous_row > DurationSinceLastReport`, a row (predecessor report or
   event) is missing → **incomplete**. (Verified: settled data → 0 gaps; a
   mid-backfill snapshot correctly flags the hole.)
+- **Genesis / window start.** A report at the very start of the fetched data whose
+  own `DurationSinceLastReport` still points to a predecessor that isn't present is
+  held — its window can't be anchored. In steady state the previous-report snapshot
+  in `state` anchors it; a genuine first-ever report holds, then STUCKs for an
+  analyst to confirm the start of tracking.
+- **Cargo-op completeness.** A berth call's Loading/Discharging is reported only on
+  its **closing Departure** event (`eventreports.CargoOperations` — commence +
+  completion). So a report at a berth is held until that Departure arrives —
+  otherwise its cargo events would be missing or the type mis-guessed. The last
+  in-port report before a departure therefore holds until the vessel sails.
 - **Hold + re-check.** Incomplete reports are **held** and re-evaluated every run
   (the fetch re-pulls a >`hold_days` window), and send **automatically** the
   moment their missing pieces arrive in a later batch.
@@ -306,15 +325,174 @@ Ports: UNLOCODE → name via the GeoPerform SQL Server (`ports.py`, pure-Python
 `pymssql`, creds in `.env`), cached to `state/ports_cache.json`; falls back to
 the CSV `PortName`/UNLOCODE when the DB is unreachable.
 
-## 6. The commands you'll actually use
+## 6. Operating the sender — run scenarios
+
+Everything real goes through **`poll`**. This is the recipe book — find the
+scenario that matches your situation. All commands run from the repo root; set
+`GEOFORMS_SKIP_PORT_DB=1` for the session while the ports SQL Server is
+unreachable (port shows the CSV name instead of hanging on the lookup).
+
+### 6.1 Which command
+| Command | Use it for | Tracks state? |
+|---|---|---|
+| `poll` | **all real sending** — processes every new report, applies complete-or-hold, dedupes, persists state | ✅ yes (only with `--send`) |
+| `run` | debugging one (vessel, report, date) build | ❌ **no** — never for production |
+| `fetch` | download data only | — |
+| `explain` / `decode` | verify a mapping / decrypt a code | — |
+
+### 6.2 Dry run vs real send — and the state file
+- A run **sends and writes `state/<vessel>.json` only when you pass `--send`.**
+  Anything else is a **dry run**: it writes the preview `.eml` + `.json` to
+  `output/` (and refreshes `state/ports_cache.json`), but **emails nothing and
+  saves no vessel state**.
+- So *if there's no `state/<vessel>.json` after a "test send", it was a dry run.*
+  Check your inbox — if only `output\<vessel>\*.eml` was written and nothing
+  arrived, you forgot `--send`. (`run` also never writes state, by design.)
+- State path is `<repo>\state\<vessel>.json`, fixed regardless of where you run
+  from. **Delete it to reset** the sent-list + watermark.
+
+### 6.3 The flags that bound a run
+| Flag | Meaning |
+|---|---|
+| `--fetch` | download fresh data first (poll pulls a window ≥ `hold_days`+7 back, or back to `--since`) |
+| `--fresh` | with `--fetch`, re-download instead of reusing cached CSVs |
+| `--since YYYY-MM-DD` | process reports whose **local (event) date** ≥ this; also pulls the fetch window back to here. The manual-backfill lower bound. |
+| `--limit N` | process at most N reports this run (there is **no** `--until`; use `--limit` to cap a batch) |
+| `--dry-run` | build + write artifacts, send nothing, don't touch state |
+| `--send` | actually email **and** persist state |
+
+### 6.4 Reading the result
+Each report prints one of:
+- **`[OK ]`** — built and (with `--send`) emailed to forms@geoserves.com; Id recorded.
+- **`[HELD]`** — window not complete yet (see 6.10). **Not an error**; re-checks and auto-sends on a later run.
+- **`[STUCK]`** — still incomplete after `hold_days` (21); never auto-sent, an analyst alert is emailed.
+- **`[FAIL]`** — an error (the message says what).
+
+### 6.5 Scenario A — Fresh start (new deployment / new vessel)
+Nothing ingested yet; begin tracking from now and send going forward.
+```powershell
+python -m geoforms poll --vessel eagle_passos --fetch --fresh --dry-run   # preview
+python -m geoforms poll --vessel eagle_passos --fetch --fresh --send      # go live
+```
+First run has no watermark, so it looks back `backfill_hours` (default 24h).
+Complete reports send; the earliest may `[HELD]` as "genesis" if its predecessor
+is older than the fetch — expected (6.10). Thereafter the watermark advances and
+each day's new reports send automatically.
+
+### 6.6 Scenario B — Historical pull (send a settled past range)
+Backfill a known, fully-reported range you never sent.
+```powershell
+# preview from the start date; --limit caps the batch
+python -m geoforms poll --vessel eagle_passos --fetch --fresh --since 2026-06-29 --limit 10 --dry-run
+# send (reuse the fetched data — no --fetch)
+python -m geoforms poll --vessel eagle_passos --since 2026-06-29 --limit 10 --send
+```
+- `--since` is the **local (event) date** lower bound **and** pulls the fetch
+  window back to there.
+- Re-run with the same/adjusted `--since --limit` to continue — sent Ids are
+  skipped. Because the range is settled, everything should be `[OK]`; a trailing
+  `[HELD]` just means the last berth call hasn't closed yet.
+
+### 6.7 Scenario C — Resuming mid-stream (manual ingestion done up to a known report)
+You've already ingested up to a specific report (e.g. the **28 Jun noon**) and
+want the automation to continue from the **next** one (e.g. the **28 Jun
+departure**), without re-sending what's ingested.
+
+The catch: the next report's coverage window reaches **back into the
+last-ingested report**. For it to build correctly (and not be held as "genesis"),
+that predecessor window must be in the fetch; and the ingested report must be
+marked already-sent so it's never re-emailed (an Id is never created twice).
+
+```powershell
+# 1. Wide dry-run so the predecessor window (back through the ingested report) is pulled
+python -m geoforms poll --vessel eagle_passos --fetch --fresh --since 2026-06-01 --dry-run
+```
+2. Find the target report in the preview and open its JSON:
+   ```powershell
+   Get-Content output\eagle_passos\departure_2026-06-28T1842_BeginOfSeaPassage.json
+   ```
+   Confirm it's `[OK]` and its event table is complete (Loading slice + Shifting
+   from Last Berth to Sea, sensible "since last report" numbers). **If it's
+   `[HELD]`/truncated, its predecessor isn't in the share — don't force it;** start
+   at the first `[OK]` report instead.
+3. Mark the last-ingested report already-sent. Find its Id:
+   ```powershell
+   Import-Csv data\eagle_passos\deltashare_prod.silver_slog_logabstractentries.csv |
+     Where-Object { $_.ShipId -like '121*' -and $_.LocalTime -like '2026-06-28*' -and $_.EventType -like 'Noon*' } |
+     Select-Object Id, EventType, LocalTime
+   ```
+   Create `state\eagle_passos.json`:
+   ```json
+   { "last_reporting_time": null, "sent_ids": ["<PASTE-INGESTED-REPORT-ID>"], "last_report": null, "last_bdn_time": null }
+   ```
+4. Re-preview the boundary (reuse fetched data — no `--fetch`):
+   ```powershell
+   python -m geoforms poll --vessel eagle_passos --since 2026-06-28 --limit 10 --dry-run
+   ```
+   The **first** report should be your target; the ingested one should be gone.
+5. Send for real:
+   ```powershell
+   python -m geoforms poll --vessel eagle_passos --since 2026-06-28 --limit 10 --send
+   ```
+
+### 6.8 Scenario D — First live send (do this once, safely)
+Before the very first send to forms@geoserves.com, prove delivery to yourself:
+```powershell
+# .env:  RECIPIENT_OVERRIDE=you@geoserves.com   (optionally SOURCE_COPY_TO=you@…)
+python -m geoforms poll --vessel eagle_passos --since <date> --limit 3 --send
+```
+Check your inbox + the code block. Then **delete `state\eagle_passos.json`** (so
+those Ids aren't marked sent), **clear `RECIPIENT_OVERRIDE`**, and run the real
+send. Never leave `RECIPIENT_OVERRIDE` set in production — it silently redirects
+away from forms@geoserves.com.
+
+### 6.9 Scenario E — Ongoing daily (scheduled)
+Task Scheduler runs `scripts/run_daily.ps1` → `poll --vessel all --fetch --send`.
+Nothing to do by hand: late/out-of-order data is handled by complete-or-hold;
+held reports send automatically once complete; STUCK reports alert an analyst.
+
+### 6.10 What "HELD" means (so you don't panic)
+A report is held — correctly, not an error — until its window is complete:
+- a **missing predecessor** report/event (a batch hasn't arrived yet);
+- a **genesis** report at the very start of the data whose predecessor is older
+  than the fetch (in steady state the state snapshot anchors it; a true first-ever
+  report holds, then STUCKs for analyst sign-off);
+- an **open berth call** — a report at a berth waits until its Loading/Discharging
+  is reported, which only happens on the **closing Departure** event; so the last
+  in-port report before a departure holds until the vessel sails.
+
+Held reports auto-send on a later run. After `hold_days` (21) they become STUCK
+and alert `SOURCE_COPY_TO`. **A trailing `[HELD]` at the end of a batch is normal.**
+
+### 6.11 Verifying a report (any time, no side effects)
+```powershell
+python -m geoforms explain --vessel eagle_passos --report noon --date 2026-06-30       # field-by-field trace
+python -m geoforms decode  output\eagle_passos\noon_2026-06-30T1200_NoonPort.code.txt   # decrypt the code to JSON
+```
+Also inspect, under `output\eagle_passos\`: `*.eml` (the exact email), `*.json`
+(decoded form object — check the event table), `source\*.csv` (the raw rows used).
+
+### 6.12 Gotchas
+- **`--send` is mandatory to actually email.** No `--send` = safe dry run.
+- **Never re-send an ingested report Id** — seed it into `sent_ids` (6.7).
+- **Clear `RECIPIENT_OVERRIDE`** for production; it overrides forms@geoserves.com.
+- **Ports** show the CSV fallback name until the `SQL_*` creds work / while
+  `GEOFORMS_SKIP_PORT_DB=1` is set.
+
+---
+
+## 7. The commands you'll actually use
 
 ```powershell
 # See the mapping result for a day (no side effects) — your main verification tool
 python -m geoforms explain --vessel eagle_passos --report noon --date 2026-07-13
 
-# Build everything and write a draft .eml (sends nothing)
-python -m geoforms run --vessel eagle_passos --report noon --date 2026-07-13 --dry-run
+# Preview ALL new reports since the last run — build + write .eml, send nothing
+python -m geoforms poll --vessel eagle_passos --fetch --fresh --dry-run
+
+# Send for real (and persist state) — recipient comes from the form
+python -m geoforms poll --vessel eagle_passos --fetch --fresh --send
 
 # Decode any code back to JSON (compare pipeline vs. a real browser submission)
-python tools/decode_code.py output\eagle_passos\noon_2026-07-13.code.txt
+python -m geoforms decode output\eagle_passos\noon_2026-07-13T1200_NoonPort.code.txt
 ```

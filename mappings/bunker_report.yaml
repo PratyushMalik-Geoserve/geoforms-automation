@@ -9,8 +9,13 @@
 #      BDN grade by fuel type.
 #  These fill the gsfueltypeandquantity table (fuelType, quantitylifted MT,
 #  bdnnumber, fueldensity, fuelsulphurcontent, fuelviscosity); bio fuels go to
-#  bdnbiofuel. Unit assumptions (sulphur fraction->%, viscosity m2/s->cSt) are
-#  best-guess — confirm against a real bunker submission with `geoforms decode`.
+#  bdnbiofuel. Sulphur (fraction->%) and viscosity (m2/s->cSt) conversions are
+#  confirmed.
+#
+#  The barge / hose / supplier fields (bargename, Supplier, bargealongside,
+#  bunkerhoseconnected, commencedbunkering, reporttime=completed,
+#  bunkerhosedisconnected, bargecasteoff) are set by the pipeline from the
+#  `Bunkering` event's eventreports BunkeringDetails block.
 #
 #  It does NOT `include: _common` (a bunker report shares almost no fields with
 #  the performance reports).
@@ -25,15 +30,14 @@ meta:
   event_types: []
 
 fields:
-  # port is set by the pipeline from the fuels row's BdnLocation (PortName /
-  # UNLOCODE). bargename (barge/supplier) has no column in the extract -> left for
-  # manual entry. The bunkering hose/barge timestamps live in the eventreports
-  # BunkeringDetails block (not yet wired) -> manual for now.
+  # port, bargename, Supplier and the barge/hose timestamps are all set by the
+  # pipeline from the fuels BdnLocation + the eventreports BunkeringDetails block.
+  # reporttime here is the FALLBACK (BDN date/time) used only when the
+  # BunkeringDetails "meters reading end" (bunkering completed) time is absent.
   reporttime:
     source: BdnDateTime
     transform: iso_datetime
-    verify: true
-    note: "Bunkering Completed timestamp (BDN date/time). Confirm vs a real submission."
+    note: "Fallback = BDN date/time; overridden by BunkeringDetails completion time."
   mainremarks: {const: ""}
 
 tables:

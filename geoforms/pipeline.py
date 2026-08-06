@@ -187,8 +187,8 @@ def _bunker_tables(fuels_grp: list[dict], masses: list[dict]) -> tuple[list[dict
     """Build the (gsfueltypeandquantity, bdnbiofuel) rows for one bunkering: BDN
     details (fuel type, density, sulphur, viscosity, BDN no.) from `fuels`, and the
     quantity lifted (MT) from the logabstract Bunkering mass matched by grade.
-    Bio fuels go to the bdnbiofuel table. Unit assumptions (density kg/m3; sulphur
-    fraction -> %; viscosity m2/s -> cSt) are marked verify in the mapping."""
+    Bio fuels go to the bdnbiofuel table. Units: density kg/m3; sulphur fraction ->
+    % (confirmed); viscosity m2/s -> cSt (confirmed)."""
     from .transforms import _to_float
     fuel_rows: list[dict] = []
     bio_rows: list[dict] = []
@@ -202,9 +202,9 @@ def _bunker_tables(fuels_grp: list[dict], masses: list[dict]) -> tuple[list[dict
         if d is not None:
             row["fueldensity"] = f"{d:g}"                          # kg/m3
         if s is not None:
-            row["fuelsulphurcontent"] = f"{s * 100:g}"            # fraction -> % (verify)
+            row["fuelsulphurcontent"] = f"{s * 100:g}"            # fraction -> %
         if v is not None:
-            row["fuelviscosity"] = f"{v * 1e6:g}"                 # m2/s -> cSt  (verify)
+            row["fuelviscosity"] = f"{v * 1e6:g}"                 # m2/s -> cSt
         row = {k: val for k, val in row.items() if val not in (None, "", "None")}
         (bio_rows if cat == "bio" else fuel_rows).append(row)
     return fuel_rows, bio_rows
@@ -220,6 +220,46 @@ def _bdn_port(fuels_row: dict):
     code = str(loc.get("Unlocode") or "").strip()
     name = str(loc.get("PortName") or "").strip()
     return get_resolver().resolve(code, fallback=name) or name or None
+
+
+# form field -> BunkeringDetails datetime keys (local, UTC) for the offset.
+_BUNKER_DT_FIELDS = {
+    "bargealongside": ("BargeAlongsideLt", "BargeAlongsideUtc"),
+    "bunkerhoseconnected": ("HoseConnectedLt", "HoseConnectedUtc"),
+    "commencedbunkering": ("MetersReadingStartLt", "MetersReadingStartUtc"),
+    "reporttime": ("MetersReadingEndLt", "MetersReadingEndUtc"),   # bunkering completed
+    "bunkerhosedisconnected": ("HoseDisconnectedLt", "HoseDisconnectedUtc"),
+    "bargecasteoff": ("BargeOffLt", "BargeOffUtc"),
+}
+_BUNKER_STR_FIELDS = {"bargename": "BargeName", "Supplier": "SupplierName"}
+
+
+def _bunker_details(store: Datastore, day: str) -> dict:
+    """Barge / hose / supplier details for the bunkering on `day` (YYYY-MM-DD),
+    from the `Bunkering` event's eventreports BunkeringDetails block. Returns
+    form-field -> value, datetimes formatted as local + offset. Empty when the
+    extract doesn't carry the block populated (the timestamps then stay manual)."""
+    from . import transforms as T
+    from .eventdata import parse_event_report_data
+    out: dict = {}
+    if not store.has("eventreports"):
+        return out
+    for r in store.rows("eventreports"):
+        if day and not str(r.get("LocalTime", "")).startswith(day):
+            continue
+        data = parse_event_report_data(r.get("EventReportData"))
+        bd = data.get("BunkeringDetails") if isinstance(data, dict) else None
+        if not isinstance(bd, dict):
+            continue
+        for ff, (lt, utc) in _BUNKER_DT_FIELDS.items():
+            if ff not in out:
+                v = T.iso_datetime_from_local_utc([bd.get(lt), bd.get(utc)])
+                if v:
+                    out[ff] = v
+        for ff, key in _BUNKER_STR_FIELDS.items():
+            if ff not in out and bd.get(key) not in (None, "", "None"):
+                out[ff] = str(bd.get(key))
+    return out
 
 
 def _deliver(vessel, settings, report, report_row, store, spec, mapping, dry_run,
@@ -436,11 +476,12 @@ def run_new_reports(
                 bdts = sorted(str(r.get("BdnDateTime", "")) for r in grp)
                 fuel_rows, bio_rows = _bunker_tables(grp, masses)
                 stem = f"bunker_{bdts[-1][:16].replace(':', '').replace(' ', 'T')}"
+                overrides = {"bdnbiofuel": bio_rows, "port": _bdn_port(grp[0])}
+                overrides.update(_bunker_details(store, bdts[-1][:10]))   # barge/hose/timestamps
                 res = _deliver(vessel, settings, "bunker", grp[0], store, bspec, bmap, dry_run,
                                stem=stem,
                                message=f"Bunker {bdn} @ {bdts[-1][:16]} ({len(grp)} fuel(s))",
-                               fuel_rows=fuel_rows, source_rows=grp,
-                               form_overrides={"bdnbiofuel": bio_rows, "port": _bdn_port(grp[0])})
+                               fuel_rows=fuel_rows, source_rows=grp, form_overrides=overrides)
                 results.append(res)
                 if res.ok:
                     st.last_bdn_time = max([st.last_bdn_time or ""] + bdts)

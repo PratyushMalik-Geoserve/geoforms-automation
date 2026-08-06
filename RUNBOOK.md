@@ -357,7 +357,7 @@ unreachable (port shows the CSV name instead of hanging on the lookup).
 | `--fetch` | download fresh data first (poll pulls a window ≥ `hold_days`+7 back, or back to `--since`) |
 | `--fresh` | with `--fetch`, re-download instead of reusing cached CSVs |
 | `--since YYYY-MM-DD` | process reports whose **local (event) date** ≥ this; also pulls the fetch window back to here. The manual-backfill lower bound. |
-| `--limit N` | process at most N reports this run (there is **no** `--until`; use `--limit` to cap a batch) |
+| `--limit N` | cap the **performance reports** (noon/arrival/departure) to N this run — **`--limit 0` = none, i.e. bunker reports only**. Bunkers are a separate pass and are never limited by this. No `--until`; use `--limit` to cap a batch. |
 | `--dry-run` | build + write artifacts, send nothing, don't touch state |
 | `--send` | actually email **and** persist state |
 

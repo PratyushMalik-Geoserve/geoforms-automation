@@ -420,8 +420,8 @@ def run_new_reports(
         s = _parse_dt(since)
         if s is not None:
             candidates = [r for r in candidates if localdate(r) >= s.date()]
-    if limit:
-        candidates = candidates[:limit]
+    if limit is not None:
+        candidates = candidates[:limit]   # --limit 0 -> no performance reports (bunkers only)
 
     _sm: dict[str, tuple] = {}
 

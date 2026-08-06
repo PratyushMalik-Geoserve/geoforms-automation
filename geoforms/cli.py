@@ -217,7 +217,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="first run: how far back to process (default 24h)")
     po.add_argument("--since", help="MANUAL BACKFILL: process all reports with "
                     "ReportingTime >= this date (YYYY-MM-DD), ignoring the watermark")
-    po.add_argument("--limit", type=int, help="max reports to process this run")
+    po.add_argument("--limit", type=int, help="max performance reports this run "
+                    "(0 = none, i.e. bunker reports only). Does not limit bunkers.")
     g2 = po.add_mutually_exclusive_group()
     g2.add_argument("--dry-run", action="store_true")
     g2.add_argument("--send", action="store_true")

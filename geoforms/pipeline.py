@@ -223,42 +223,49 @@ def _bdn_port(fuels_row: dict):
 
 
 # form field -> BunkeringDetails datetime keys (local, UTC) for the offset.
+# reporttime is NOT here — it comes from the Bunkering event's own LocalTime.
 _BUNKER_DT_FIELDS = {
     "bargealongside": ("BargeAlongsideLt", "BargeAlongsideUtc"),
     "bunkerhoseconnected": ("HoseConnectedLt", "HoseConnectedUtc"),
     "commencedbunkering": ("MetersReadingStartLt", "MetersReadingStartUtc"),
-    "reporttime": ("MetersReadingEndLt", "MetersReadingEndUtc"),   # bunkering completed
     "bunkerhosedisconnected": ("HoseDisconnectedLt", "HoseDisconnectedUtc"),
     "bargecasteoff": ("BargeOffLt", "BargeOffUtc"),
 }
 _BUNKER_STR_FIELDS = {"bargename": "BargeName", "Supplier": "SupplierName"}
 
 
-def _bunker_details(store: Datastore, day: str) -> dict:
-    """Barge / hose / supplier details for the bunkering on `day` (YYYY-MM-DD),
-    from the `Bunkering` event's eventreports BunkeringDetails block. Returns
-    form-field -> value, datetimes formatted as local + offset. Empty when the
-    extract doesn't carry the block populated (the timestamps then stay manual)."""
+def _match_bunkering_event(fuels_row: dict, bunker_events: list[dict]) -> dict | None:
+    """The logabstract `Bunkering` event for this BDN grade (matched on fuel type).
+    It carries the report's LOCAL time (LocalTime), the lifted mass, and the
+    BunkeringDetails. The fuels extract's BdnDateTime is UTC, so it is NOT used."""
+    tk = str(fuels_row.get("TypeKey") or "").strip()
+    for ev in bunker_events:
+        if tk and tk in (str(ev.get("BunkeringHfoType") or "").strip(),
+                         str(ev.get("BunkeringMdoMgoType") or "").strip()):
+            return ev
+    return None
+
+
+def _bunker_details(store: Datastore, event_row: dict | None) -> dict:
+    """Barge / hose / supplier details from THIS Bunkering event's eventreports
+    BunkeringDetails block. Datetimes -> local + offset. Empty when the block
+    isn't populated in the extract (those fields then stay manual)."""
     from . import transforms as T
-    from .eventdata import parse_event_report_data
+    from .eventdata import load_event_data_for_row
     out: dict = {}
-    if not store.has("eventreports"):
+    if not event_row:
         return out
-    for r in store.rows("eventreports"):
-        if day and not str(r.get("LocalTime", "")).startswith(day):
-            continue
-        data = parse_event_report_data(r.get("EventReportData"))
-        bd = data.get("BunkeringDetails") if isinstance(data, dict) else None
-        if not isinstance(bd, dict):
-            continue
-        for ff, (lt, utc) in _BUNKER_DT_FIELDS.items():
-            if ff not in out:
-                v = T.iso_datetime_from_local_utc([bd.get(lt), bd.get(utc)])
-                if v:
-                    out[ff] = v
-        for ff, key in _BUNKER_STR_FIELDS.items():
-            if ff not in out and bd.get(key) not in (None, "", "None"):
-                out[ff] = str(bd.get(key))
+    data = load_event_data_for_row(store, event_row)
+    bd = data.get("BunkeringDetails") if isinstance(data, dict) else None
+    if not isinstance(bd, dict):
+        return out
+    for ff, (lt, utc) in _BUNKER_DT_FIELDS.items():
+        v = T.iso_datetime_from_local_utc([bd.get(lt), bd.get(utc)])
+        if v:
+            out[ff] = v
+    for ff, key in _BUNKER_STR_FIELDS.items():
+        if bd.get(key) not in (None, "", "None"):
+            out[ff] = str(bd.get(key))
     return out
 
 
@@ -455,36 +462,41 @@ def run_new_reports(
                                      f"HELD ({age}d, waiting for data): {reason}", held=True))
 
     # Bunker reports from new BDN rows (fuels.BdnDateTime watermark, point 4).
-    # BDN details (grade, density, sulphur, viscosity, BDN no.) come from `fuels`;
-    # the quantity lifted (MT) comes from the logabstract `Bunkering` event masses,
-    # matched by fuel grade. One report per delivery (grouped by BdnNumber).
+    # ONE report per BDN entry. BDN details (grade, density, sulphur, viscosity,
+    # BDN no.) come from `fuels`; the quantity lifted (MT) and the report's LOCAL
+    # time come from the matching logabstract `Bunkering` event (fuels.BdnDateTime
+    # is UTC, so it is only the watermark, never the reported time).
     if store.has("fuels"):
-        from itertools import groupby
+        from .transforms import iso_datetime_from_local_utc
         masses = _bunkering_masses(store)
+        bunker_events = [r for r in store.rows("logabstractentries")
+                         if r.get("EventType") == "Bunkering"]
         fuels = [r for r in store.rows("fuels") if str(r.get("BdnDateTime", ""))]
-        new_bdn = [r for r in fuels
-                   if not st.last_bdn_time or str(r.get("BdnDateTime", "")) > st.last_bdn_time]
+        new_bdn = sorted((r for r in fuels
+                          if not st.last_bdn_time or str(r.get("BdnDateTime", "")) > st.last_bdn_time),
+                         key=lambda r: str(r.get("BdnDateTime", "")))
         if new_bdn:
             bmap = load_mapping(REPORT_MAPPINGS["bunker"])
             bspec = load_formspec(str(vessel.form_html), bmap.form_id)
-
-            def _gkey(r):
-                return str(r.get("BdnNumber") or r.get("BdnDateTime") or "")
-
-            for bdn, grp in groupby(sorted(new_bdn, key=_gkey), key=_gkey):
-                grp = list(grp)
-                bdts = sorted(str(r.get("BdnDateTime", "")) for r in grp)
-                fuel_rows, bio_rows = _bunker_tables(grp, masses)
-                stem = f"bunker_{bdts[-1][:16].replace(':', '').replace(' ', 'T')}"
-                overrides = {"bdnbiofuel": bio_rows, "port": _bdn_port(grp[0])}
-                overrides.update(_bunker_details(store, bdts[-1][:10]))   # barge/hose/timestamps
-                res = _deliver(vessel, settings, "bunker", grp[0], store, bspec, bmap, dry_run,
+            for fr in new_bdn:
+                ev = _match_bunkering_event(fr, bunker_events)
+                reporttime = iso_datetime_from_local_utc(
+                    [ev.get("LocalTime"), ev.get("UniversalTimeCoordinated")]) if ev else None
+                fuel_rows, bio_rows = _bunker_tables([fr], masses)
+                overrides = {"bdnbiofuel": bio_rows, "port": _bdn_port(fr)}
+                if reporttime:
+                    overrides["reporttime"] = reporttime
+                overrides.update(_bunker_details(store, ev))
+                key_time = reporttime or str(fr.get("BdnDateTime", ""))
+                stem = "bunker_" + key_time[:16].replace(":", "").replace(" ", "T")
+                src = [fr] + ([ev] if ev is not None else [])
+                res = _deliver(vessel, settings, "bunker", fr, store, bspec, bmap, dry_run,
                                stem=stem,
-                               message=f"Bunker {bdn} @ {bdts[-1][:16]} ({len(grp)} fuel(s))",
-                               fuel_rows=fuel_rows, source_rows=grp, form_overrides=overrides)
+                               message=f"Bunker {fr.get('TypeKey', '')} {fr.get('BdnNumber', '')} @ {key_time[:16]}",
+                               fuel_rows=fuel_rows, source_rows=src, form_overrides=overrides)
                 results.append(res)
                 if res.ok:
-                    st.last_bdn_time = max([st.last_bdn_time or ""] + bdts)
+                    st.last_bdn_time = max(st.last_bdn_time or "", str(fr.get("BdnDateTime", "")))
 
     # Alert an analyst about reports stuck incomplete past the hold window
     # (never auto-sent — they'd permanently drop the missing events).

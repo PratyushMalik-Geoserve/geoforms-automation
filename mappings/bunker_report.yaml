@@ -30,14 +30,11 @@ meta:
   event_types: []
 
 fields:
-  # port, bargename, Supplier and the barge/hose timestamps are all set by the
-  # pipeline from the fuels BdnLocation + the eventreports BunkeringDetails block.
-  # reporttime here is the FALLBACK (BDN date/time) used only when the
-  # BunkeringDetails "meters reading end" (bunkering completed) time is absent.
-  reporttime:
-    source: BdnDateTime
-    transform: iso_datetime
-    note: "Fallback = BDN date/time; overridden by BunkeringDetails completion time."
+  # Everything below is set by the pipeline, not by a source binding here:
+  #   * reporttime  = the matching logabstract `Bunkering` event's LocalTime
+  #     (local + offset). fuels.BdnDateTime is UTC and is NOT used as the time.
+  #   * port        = fuels BdnLocation (PortName / UNLOCODE).
+  #   * bargename, Supplier, barge/hose timestamps = eventreports BunkeringDetails.
   mainremarks: {const: ""}
 
 tables:

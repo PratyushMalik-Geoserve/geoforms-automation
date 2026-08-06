@@ -139,23 +139,99 @@ def _export_source(settings: Settings, vessel_key: str, stem: str, rows: list[di
     return str(path)
 
 
-def _bunker_fuel_row(r: dict) -> dict:
-    """One GS Fuel Type & Quantity row from a fuels/BDN record."""
-    row = {"fuelType": r.get("TypeKey")}
-    for field_name, col in (("bdnnumber", "BdnNumber"), ("fueldensity", "Density"),
-                            ("fuelsulphurcontent", "Sulphur"), ("fuelviscosity", "Viscosity")):
-        v = r.get(col)
-        if v not in (None, "", "None"):
-            row[field_name] = str(v)
-    return {k: v for k, v in row.items() if v is not None}
+def _bunkering_masses(store: Datastore) -> list[dict]:
+    """Fuel MASS lifted per grade, from the logabstractentries `Bunkering` event
+    rows (columns prefixed `Bunkering*`), split into heavy (HFO) / light (MDO-MGO)
+    / bio. Returns [{"type": grade, "category": ..., "mass_kg": float}]."""
+    from .transforms import _to_float
+    out: list[dict] = []
+    if not store.has("logabstractentries"):
+        return out
+    for r in store.rows("logabstractentries"):
+        if r.get("EventType") != "Bunkering":
+            continue
+        for type_col, mass_col, cat in (
+            ("BunkeringHfoType", "BunkeringHfoMass", "heavy"),
+            ("BunkeringMdoMgoType", "BunkeringMdoMgoMass", "light"),
+            (None, "BunkeringBioFuelMass", "bio"),
+        ):
+            kg = _to_float(r.get(mass_col))
+            if not kg:
+                continue
+            out.append({"type": (str(r.get(type_col) or "").strip() if type_col else ""),
+                        "category": cat, "mass_kg": kg})
+    return out
+
+
+def _fuel_category(fuels_row: dict) -> str:
+    s = (str(fuels_row.get("StereoType") or "") + " " + str(fuels_row.get("FuelClass") or "")).lower()
+    if "bio" in s:
+        return "bio"
+    if "heavy" in s or "hfo" in s or "residual" in s:
+        return "heavy"
+    return "light"
+
+
+def _match_mass_kg(fuels_row: dict, category: str, masses: list[dict]) -> float | None:
+    """kg lifted for this BDN grade — matched to a Bunkering mass by fuel type
+    (e.g. RMG380 -> BunkeringHfoType=RMG380), else by category when unambiguous."""
+    tk = str(fuels_row.get("TypeKey") or "").strip()
+    for m in masses:
+        if tk and m["type"] == tk:
+            return m["mass_kg"]
+    same = [m for m in masses if m["category"] == category]
+    return same[0]["mass_kg"] if len(same) == 1 else None
+
+
+def _bunker_tables(fuels_grp: list[dict], masses: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Build the (gsfueltypeandquantity, bdnbiofuel) rows for one bunkering: BDN
+    details (fuel type, density, sulphur, viscosity, BDN no.) from `fuels`, and the
+    quantity lifted (MT) from the logabstract Bunkering mass matched by grade.
+    Bio fuels go to the bdnbiofuel table. Unit assumptions (density kg/m3; sulphur
+    fraction -> %; viscosity m2/s -> cSt) are marked verify in the mapping."""
+    from .transforms import _to_float
+    fuel_rows: list[dict] = []
+    bio_rows: list[dict] = []
+    for r in fuels_grp:
+        cat = _fuel_category(r)
+        row: dict = {"fuelType": r.get("StereoType"), "bdnnumber": r.get("BdnNumber")}
+        kg = _match_mass_kg(r, cat, masses)
+        if kg:
+            row["quantitylifted"] = f"{kg / 1000.0:.2f}"          # kg -> MT
+        d, s, v = _to_float(r.get("Density")), _to_float(r.get("Sulphur")), _to_float(r.get("Viscosity"))
+        if d is not None:
+            row["fueldensity"] = f"{d:g}"                          # kg/m3
+        if s is not None:
+            row["fuelsulphurcontent"] = f"{s * 100:g}"            # fraction -> % (verify)
+        if v is not None:
+            row["fuelviscosity"] = f"{v * 1e6:g}"                 # m2/s -> cSt  (verify)
+        row = {k: val for k, val in row.items() if val not in (None, "", "None")}
+        (bio_rows if cat == "bio" else fuel_rows).append(row)
+    return fuel_rows, bio_rows
+
+
+def _bdn_port(fuels_row: dict):
+    """Resolve the bunkering port from the fuels row's nested `BdnLocation`."""
+    from .eventdata import parse_event_report_data
+    from .ports import get_resolver
+    loc = parse_event_report_data(fuels_row.get("BdnLocation"))
+    if not isinstance(loc, dict):
+        return None
+    code = str(loc.get("Unlocode") or "").strip()
+    name = str(loc.get("PortName") or "").strip()
+    return get_resolver().resolve(code, fallback=name) or name or None
 
 
 def _deliver(vessel, settings, report, report_row, store, spec, mapping, dry_run,
-             *, stem, message, extra_rows=None, source_rows=None, fuel_rows=None) -> RunResult:
+             *, stem, message, extra_rows=None, source_rows=None, fuel_rows=None,
+             form_overrides=None) -> RunResult:
     build = build_form_object(spec, mapping, report_row, store, vessel, extra_rows=extra_rows)
     fo = build.form_object
     if fuel_rows and "gsfueltypeandquantity" in spec.fields:
         fo["gsfueltypeandquantity"] = fuel_rows
+    for _k, _v in (form_overrides or {}).items():
+        if _v and _k in spec.fields:
+            fo[_k] = _v
     code = codegen.encrypt_form_object(fo)
     subject = emailbody.subject_for(fo, settings.email.get("subject_prefix", "Geoserve Forms"))
     as_html = settings.email.get("body_format", "html") == "html"
@@ -339,26 +415,35 @@ def run_new_reports(
                                      f"HELD ({age}d, waiting for data): {reason}", held=True))
 
     # Bunker reports from new BDN rows (fuels.BdnDateTime watermark, point 4).
+    # BDN details (grade, density, sulphur, viscosity, BDN no.) come from `fuels`;
+    # the quantity lifted (MT) comes from the logabstract `Bunkering` event masses,
+    # matched by fuel grade. One report per delivery (grouped by BdnNumber).
     if store.has("fuels"):
         from itertools import groupby
+        masses = _bunkering_masses(store)
         fuels = [r for r in store.rows("fuels") if str(r.get("BdnDateTime", ""))]
-        new_bdn = sorted(
-            (r for r in fuels if not st.last_bdn_time or str(r.get("BdnDateTime", "")) > st.last_bdn_time),
-            key=lambda r: str(r.get("BdnDateTime", "")),
-        )
+        new_bdn = [r for r in fuels
+                   if not st.last_bdn_time or str(r.get("BdnDateTime", "")) > st.last_bdn_time]
         if new_bdn:
             bmap = load_mapping(REPORT_MAPPINGS["bunker"])
             bspec = load_formspec(str(vessel.form_html), bmap.form_id)
-            # one bunker report per BDN datetime (all fuels lifted at that time)
-            for bdt, grp in groupby(new_bdn, key=lambda r: str(r.get("BdnDateTime", ""))):
+
+            def _gkey(r):
+                return str(r.get("BdnNumber") or r.get("BdnDateTime") or "")
+
+            for bdn, grp in groupby(sorted(new_bdn, key=_gkey), key=_gkey):
                 grp = list(grp)
-                stem = f"bunker_{bdt[:16].replace(':', '').replace(' ', 'T')}"
+                bdts = sorted(str(r.get("BdnDateTime", "")) for r in grp)
+                fuel_rows, bio_rows = _bunker_tables(grp, masses)
+                stem = f"bunker_{bdts[-1][:16].replace(':', '').replace(' ', 'T')}"
                 res = _deliver(vessel, settings, "bunker", grp[0], store, bspec, bmap, dry_run,
-                               stem=stem, message=f"Bunker BDN @ {bdt[:16]} ({len(grp)} fuel(s))",
-                               fuel_rows=[_bunker_fuel_row(r) for r in grp], source_rows=grp)
+                               stem=stem,
+                               message=f"Bunker {bdn} @ {bdts[-1][:16]} ({len(grp)} fuel(s))",
+                               fuel_rows=fuel_rows, source_rows=grp,
+                               form_overrides={"bdnbiofuel": bio_rows, "port": _bdn_port(grp[0])})
                 results.append(res)
                 if res.ok:
-                    st.last_bdn_time = max(st.last_bdn_time or "", bdt)
+                    st.last_bdn_time = max([st.last_bdn_time or ""] + bdts)
 
     # Alert an analyst about reports stuck incomplete past the hold window
     # (never auto-sent — they'd permanently drop the missing events).

@@ -18,7 +18,7 @@ def test_const_and_verify_parsing():
     noon = load_mapping("noon_report")
     assert noon.fields["refugeportcall"].has_const is True
     assert noon.fields["refugeportcall"].const == "No"
-    assert noon.fields["voyagenumber"].verify is True
+    assert noon.fields["averagerpm"].verify is True   # a still-unconfirmed field
     # params passthrough (precision/factor)
     slip = noon.fields["slip"]
     assert slip.transform == "scale"

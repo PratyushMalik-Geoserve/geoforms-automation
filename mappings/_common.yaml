@@ -29,8 +29,7 @@ fields:
   voyagenumber:
     source: VoyageName
     transform: extract_digits
-    verify: true
-    note: "'02762CPZ-2' -> '02762' (leading zero KEPT). Confirm the voyage-number convention."
+    note: "'02762CPZ-2' -> '02762' (leading zero KEPT). Verified vs the Excel 'Voyage No'."
   # logabstractentries Latitude/Longitude are in RADIANS (verified vs the Excel:
   # -0.40386918 rad -> 23° 08.40' S). The HTML form wants DD MM' SS" N/S, so we
   # emit DMS (same position, form's format). Use style: dm for Excel-style
@@ -61,7 +60,7 @@ fields:
   enginedistance:
     source: DistanceThroughWater
     transform: meters_to_nm
-    verify: true
+    note: "metres -> nm. Verified vs the Excel 'Engine Distance'."
   # distbyspeedlognm: the analyst leaves "Dist By Speed Log" BLANK in every Excel
   # report, so we don't emit it. Uncomment to fill from the speed-log distance.
   # distbyspeedlognm: {source: DistanceThroughWater, transform: meters_to_nm}
@@ -70,13 +69,11 @@ fields:
     transform: scale
     factor: 100
     precision: 2
-    verify: true
-    note: "0.248 -> 24.8%? Confirm whether ApparentSlip is a fraction or already %."
+    note: "ApparentSlip (fraction) x100 -> %. Verified vs the Excel 'Slip'."
   mainenginehrs:
     source: SteamingTime
     transform: seconds_to_hours
-    verify: true
-    note: "No explicit ME-running-hours column in the extract; using steaming time."
+    note: "Steaming time (seconds -> hours). Verified vs the Excel 'Main Engine Hrs'."
   steaminghours:
     source: SteamingTime
     transform: seconds_to_hours
@@ -108,13 +105,11 @@ fields:
     transform: divide
     by: 1000
     precision: 1
-    verify: true
-    note: "Watts -> kW. Confirm MePower units."
+    note: "Watts -> kW. Verified vs the Excel 'Average KW'."
   meoutput:
     source: MeLoad
     transform: extract_percent
-    verify: true
-    note: "'ME1 : 32%' -> 32 (percent parsed out of the ME load string)."
+    note: "'ME1 : 32%' -> 32. Verified vs the Excel 'ME Output %'."
   # cpspeed ("CP Speed") and mainenginerevs ("ME Counter") are left BLANK by the
   # analyst in every Excel report, so we don't emit them. Uncomment to fill:
   #   cpspeed: {source: IntendedSpeedNext24Hrs, transform: round, precision: 2}
@@ -139,12 +134,11 @@ fields:
     source: GeneralCourse
     transform: radians_to_degrees
     precision: 0
-    verify: true
-    note: "radians -> degrees. Confirm GeneralCourse is a heading in radians."
+    note: "radians -> degrees. Verified vs the Excel 'Heading'."
   auxboilerhours:
     source: BoilerRunningHours
     transform: seconds_to_hours
-    verify: true
+    note: "seconds -> hours. Verified vs the Excel 'Aux Boiler Hrs'."
   fwddraft: {source: DraftFore, transform: round, precision: 2}
   aftdraft: {source: DraftAft, transform: round, precision: 2}
   meandraft: {source: MeanDraft, transform: round, precision: 2}

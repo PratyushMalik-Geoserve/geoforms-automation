@@ -34,8 +34,7 @@ fields:
   cargoonboard:
     source: TotalCargoWeight
     transform: kg_to_mt
-    verify: true
-    note: "Total cargo onboard (MT in air). Confirm TotalCargoWeight units."
+    note: "Total cargo onboard (kg -> MT). Verified vs the Excel 'Cargo Quantity (MT)'."
   sbeengineatberth:
     source: [StandByEngineLocal, StandByEngineUTC]
     transform: iso_datetime_from_local_utc

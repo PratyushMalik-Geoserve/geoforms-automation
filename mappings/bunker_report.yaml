@@ -1,9 +1,16 @@
 # ============================================================================
 #  Bunker Report  ->  BunkerReportForm
-#  Event-driven (only when bunkering happens), fed by BDN records in
-#  silver_slog_fuels. NOTE: the fuels extract was EMPTY in the sample data, so
-#  this file is a well-structured STARTER — verify column names against a real
-#  bunkering once you have one, using tools/decode_code.py.
+#  Event-driven (only when bunkering happens). Two sources combine (handled in
+#  pipeline.py):
+#    * silver_slog_fuels    -> BDN details per grade: StereoType (fuel type),
+#      Density, Sulphur, Viscosity, BdnNumber, BdnLocation (port).
+#    * logabstractentries   -> the MASS lifted, from the `Bunkering` event rows'
+#      `Bunkering*` columns (heavy=Hfo, light=MdoMgo, bio=BioFuel), matched to the
+#      BDN grade by fuel type.
+#  These fill the gsfueltypeandquantity table (fuelType, quantitylifted MT,
+#  bdnnumber, fueldensity, fuelsulphurcontent, fuelviscosity); bio fuels go to
+#  bdnbiofuel. Unit assumptions (sulphur fraction->%, viscosity m2/s->cSt) are
+#  best-guess — confirm against a real bunker submission with `geoforms decode`.
 #
 #  It does NOT `include: _common` (a bunker report shares almost no fields with
 #  the performance reports).
@@ -18,21 +25,19 @@ meta:
   event_types: []
 
 fields:
-  # These come from the BDN (fuels) record and/or the associated port call.
-  # bdnnumber-derived voyage/port often need the voyage context — bind to your
-  # extract's columns or leave for manual entry.
-  # voyagenumber: {source: ..., transform: extract_int}
-  bargename: {source: BdnLocation, verify: true, note: "Placeholder: barge/supplier location."}
+  # port is set by the pipeline from the fuels row's BdnLocation (PortName /
+  # UNLOCODE). bargename (barge/supplier) has no column in the extract -> left for
+  # manual entry. The bunkering hose/barge timestamps live in the eventreports
+  # BunkeringDetails block (not yet wired) -> manual for now.
   reporttime:
     source: BdnDateTime
     transform: iso_datetime
     verify: true
-    note: "Bunkering Completed timestamp (BDN date/time)."
+    note: "Bunkering Completed timestamp (BDN date/time). Confirm vs a real submission."
   mainremarks: {const: ""}
 
 tables:
-  # Fuel type & quantity lifted, one row per BDN line. Wire up when you have a
-  # bunkering. Candidate columns (silver_slog_fuels): TypeKey/FuelClass,
-  # BdnNumber, Density, Sulphur, Viscosity, LowerHeatingValue.
+  # Built by the pipeline (see header): gsfueltypeandquantity from fuels + the
+  # logabstract Bunkering masses; bdnbiofuel for any bio-fuel grade.
   gsfueltypeandquantity: {builder: manual}
   bdnbiofuel: {builder: manual}

@@ -57,13 +57,14 @@ fields:
     source: DistanceOverGround
     transform: meters_to_nm
     note: "metres -> nm (166680 m = 90.0 nm)."
-  enginedistance:
+  # "Dist By Speed Log" = distance through the water (the speed-log distance).
+  # Engine Distance needs propeller pitch x the rpm counter, which the extract
+  # doesn't carry, so it is deliberately LEFT EMPTY for ship staff to fill (the
+  # builder never sets `enginedistance`).
+  distbyspeedlognm:
     source: DistanceThroughWater
     transform: meters_to_nm
-    note: "metres -> nm. Verified vs the Excel 'Engine Distance'."
-  # distbyspeedlognm: the analyst leaves "Dist By Speed Log" BLANK in every Excel
-  # report, so we don't emit it. Uncomment to fill from the speed-log distance.
-  # distbyspeedlognm: {source: DistanceThroughWater, transform: meters_to_nm}
+    note: "metres -> nm; builder uses the window sum. DistanceThroughWater = speed-log distance."
   slip:
     source: ApparentSlip
     transform: scale
@@ -142,19 +143,21 @@ fields:
   fwddraft: {source: DraftFore, transform: round, precision: 2}
   aftdraft: {source: DraftAft, transform: round, precision: 2}
   meandraft: {source: MeanDraft, transform: round, precision: 2}
-  displacement: {source: Displacement, transform: kg_to_mt, note: "kg -> MT."}
+  displacement:
+    source: Displacement
+    transform: kg_to_mt
+    note: "kg -> MT; builder carries the last known value forward when the report row lacks it."
   dwt:
     source: Deadweight
     transform: kg_to_mt
-    verify: true
-    note: "Empty in sample; DWT is usually a vessel constant."
+    note: "kg -> MT. Vessel constant; only on cargo-op rows, so the builder carries it forward."
 
   # ---- TECHNICAL PARAMETERS (lube oils / sludge / bilge from the extract) --
-  robhightbncylinderoilltr: {source: MeCylinderOilHSRob, verify: true}
-  roblowtbncylinderoilltr:  {source: MeCylinderOilLSRob, verify: true}
+  robhightbncylinderoilltr: {source: MeCylinderOilHSRob, note: "litres; empty in the current extract (no HS cylinder-oil ROB recorded)."}
+  roblowtbncylinderoilltr:  {source: MeCylinderOilLSRob, note: "litres."}
   robmecrankcaseluboil:     {source: MeCirculatingOilRob, verify: true}
   robaeluboilltr:           {source: AeCirculatingOilRob, verify: true}
-  totalsludgetankrobcubm:   {source: SludgeRob, verify: true, note: "kg? m3? Confirm unit."}
+  totalsludgetankrobcubm:   {source: SludgeRob, note: "m3."}
   aeseaload:
     source: EngineOperations
     table: eventdata
@@ -218,9 +221,19 @@ fields:
     transform: round
     precision: 1
     note: "Wind-driven sea height (m)."
-  # Still crew-entered / null in the sample: swell, swellheight, swelldirection,
-  # mainseastate, seadirection. Swell paths exist (Weather.Swell1WaveHeight /
-  # Weather.Swell1WaveDir) — wire them if your extract populates them.
+  # Swell from the flat logabstract columns (SwellDirection is radians, like the
+  # other directions). Both are empty in the current extract, so they come through
+  # blank until the source populates them; the bindings are ready for when it does.
+  swelldirection:
+    source: SwellDirection
+    transform: radians_to_degrees
+    note: "radians -> degrees, snapped to the compass options. Empty in the current extract."
+  swellheight:
+    source: SwellHeight
+    transform: round
+    precision: 1
+    note: "Swell height (m). Empty in the current extract."
+  # Still crew-entered / null in the sample: mainseastate, seadirection.
 
   # ---- SLOPS AND FRESH WATER ---------------------------------------------
   freshwaterrob: {source: FreshWaterRob, transform: round, precision: 2, note: "already MT."}

@@ -36,3 +36,12 @@ reports:
   arrival: ArrivalNoticeForm
   departure: DepartureNoticeForm
   bunker: BunkerReportForm
+
+# Bunker-form fuel types available for THIS vessel, by category. The bunker report
+# maps the lifted mass to one of these (never to the raw StereoType): heavy mass
+# (BunkeringHfoMass) -> heavy; light mass (BunkeringMdoMgoMass) -> light; bio
+# (BunkeringBioFuelMass) -> bio. Values MUST be exact form options (here: VLSFO,
+# LSMGO). Add/adjust per the vessel's actual bunker-form dropdown.
+bunker_fuel_types:
+  heavy: VLSFO
+  light: LSMGO

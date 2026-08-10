@@ -346,7 +346,7 @@ def build_form_object(
     # optional/blank for a noon at sea.
     _src_sorted = None
     if any(f in spec.fields for f in ("port", "cargoonboard", "vesselcondition",
-                                      "latitude", "longitude")):
+                                      "latitude", "longitude", "dwt", "displacement")):
         _src_sorted = sorted(store.rows(mapping.source_table),
                              key=lambda r: (str(r.get("LocalTime", "")), str(r.get("SortNumber", ""))))
     if "port" in spec.fields:
@@ -405,6 +405,19 @@ def build_form_object(
                     if val is not None:
                         fo[fld] = val
 
+    # 3f. DWT (a vessel constant) and Displacement are recorded on cargo-op / event
+    # rows, not the report row, so the report row's own value is usually blank.
+    # Carry the most recent non-empty value forward (kg -> MT) when the report row
+    # didn't supply one.
+    if _src_sorted is not None:
+        for fld, col in (("dwt", "Deadweight"), ("displacement", "Displacement")):
+            if fld in spec.fields and not fo.get(fld):
+                raw = _lookback_value(row, _src_sorted, col)
+                if raw is not None:
+                    mt = T.kg_to_mt(raw)
+                    if mt is not None:
+                        fo[fld] = mt
+
     # 4. tables.
     tables_filled: dict[str, int] = {}
     for tname, cfg in mapping.tables.items():
@@ -439,10 +452,11 @@ def build_form_object(
             # in-port berth noons (NoonPort/NoonStoppage). A river/canal transit
             # (NoonRiver) IS actively making way, so it keeps its distance. Also
             # drop a zero distance (e.g. a stationary arrival) that the analyst
-            # leaves blank.
+            # leaves blank. `distbyspeedlognm` = DistanceThroughWater (speed-log);
+            # `enginedistance` needs propeller pitch x rpm and is left for the crew.
             berth = fo.get("location") == "In Port" and row.get("EventType") != "NoonRiver"
             for fld, dval in (("observeddistancesincelastreport", agg.obs_distance_nm),
-                              ("enginedistance", agg.engine_distance_nm)):
+                              ("distbyspeedlognm", agg.engine_distance_nm)):
                 if fld not in spec.fields:
                     continue
                 if berth or dval is None or dval <= 0.05:

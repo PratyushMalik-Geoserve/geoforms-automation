@@ -183,18 +183,26 @@ def _match_mass_kg(fuels_row: dict, category: str, masses: list[dict]) -> float 
     return same[0]["mass_kg"] if len(same) == 1 else None
 
 
-def _bunker_tables(fuels_grp: list[dict], masses: list[dict]) -> tuple[list[dict], list[dict]]:
+def _bunker_tables(fuels_grp: list[dict], masses: list[dict],
+                   fuel_types: dict | None = None) -> tuple[list[dict], list[dict]]:
     """Build the (gsfueltypeandquantity, bdnbiofuel) rows for one bunkering: BDN
     details (fuel type, density, sulphur, viscosity, BDN no.) from `fuels`, and the
     quantity lifted (MT) from the logabstract Bunkering mass matched by grade.
     Bio fuels go to the bdnbiofuel table. Units: density kg/m3; sulphur fraction ->
-    % (confirmed); viscosity m2/s -> cSt (confirmed)."""
+    % (confirmed); viscosity m2/s -> cSt (confirmed).
+
+    The form's fuelType must be one of its predefined options, so it is taken from
+    the vessel's `bunker_fuel_types` map by category (heavy/light/bio) — e.g. the
+    heavy mass -> VLSFO, the light mass -> LSMGO — NOT the raw StereoType. Falls
+    back to StereoType only if the vessel hasn't configured a type for a category."""
     from .transforms import _to_float
+    fuel_types = fuel_types or {}
     fuel_rows: list[dict] = []
     bio_rows: list[dict] = []
     for r in fuels_grp:
         cat = _fuel_category(r)
-        row: dict = {"fuelType": r.get("StereoType"), "bdnnumber": r.get("BdnNumber")}
+        ftype = fuel_types.get(cat) or r.get("StereoType")
+        row: dict = {"fuelType": ftype, "bdnnumber": r.get("BdnNumber")}
         kg = _match_mass_kg(r, cat, masses)
         if kg:
             row["quantitylifted"] = f"{kg / 1000.0:.2f}"          # kg -> MT
@@ -478,11 +486,12 @@ def run_new_reports(
         if new_bdn:
             bmap = load_mapping(REPORT_MAPPINGS["bunker"])
             bspec = load_formspec(str(vessel.form_html), bmap.form_id)
+            fuel_types = vessel.raw.get("bunker_fuel_types") or {}
             for fr in new_bdn:
                 ev = _match_bunkering_event(fr, bunker_events)
                 reporttime = iso_datetime_from_local_utc(
                     [ev.get("LocalTime"), ev.get("UniversalTimeCoordinated")]) if ev else None
-                fuel_rows, bio_rows = _bunker_tables([fr], masses)
+                fuel_rows, bio_rows = _bunker_tables([fr], masses, fuel_types)
                 overrides = {"bdnbiofuel": bio_rows, "port": _bdn_port(fr)}
                 if reporttime:
                     overrides["reporttime"] = reporttime

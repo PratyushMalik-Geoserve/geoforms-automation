@@ -50,14 +50,14 @@ tables:
     rob_unit: kg
     fuels:
       - {fuelType: "VLSFO", rob: TotalHfoRob, me: MeVlsHfoConsumptionMass, ae: AeVlsHfoConsumptionMass, boiler: BoilerVslHfoConsumptionMass}
-      - {fuelType: "ULSMGO", rob: TotalMdoMgoRob, me: MeVlsMdoMgoConsumptionMass, ae: AeVlsMdoMgoConsumptionMass}
+      - {fuelType: "LSMGO", rob: TotalMdoMgoRob, me: MeVlsMdoMgoConsumptionMass, ae: AeVlsMdoMgoConsumptionMass}
   inportbunkerrobdetails:
     builder: bunker_rob
     when: {column: SystemCondition, equals: Port}
     rob_unit: kg
     fuels:
       - {fuelType: "VLSFO", rob: TotalHfoRob, me: MeVlsHfoConsumptionMass, ae: AeVlsHfoConsumptionMass, boiler: BoilerVslHfoConsumptionMass}
-      - {fuelType: "ULSMGO", rob: TotalMdoMgoRob, me: MeVlsMdoMgoConsumptionMass, ae: AeVlsMdoMgoConsumptionMass}
+      - {fuelType: "LSMGO", rob: TotalMdoMgoRob, me: MeVlsMdoMgoConsumptionMass, ae: AeVlsMdoMgoConsumptionMass}
 
   # Not mapped yet (entered by hand or need voyage/next-port data). They emit
   # nothing until you wire them up:

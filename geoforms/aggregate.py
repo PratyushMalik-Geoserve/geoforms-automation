@@ -27,6 +27,7 @@ from .eventdata import parse_event_report_data
 FUEL_SPEC = [
     {
         "type": "VLSFO",
+        "category": "heavy",
         "rob": "TotalHfoRob",
         "uses": {
             "propulsion": "MeVlsHfoConsumptionMass",
@@ -36,6 +37,7 @@ FUEL_SPEC = [
     },
     {
         "type": "ULSMGO",
+        "category": "light",
         "rob": "TotalMdoMgoRob",
         "uses": {
             "generator": "AeVlsMdoMgoConsumptionMass",
@@ -43,6 +45,17 @@ FUEL_SPEC = [
         },
     },
 ]
+
+
+def fuel_spec_for(bunker_fuel_types: dict | None = None) -> list[dict]:
+    """FUEL_SPEC with each entry's `type` LABEL replaced by the vessel's configured
+    bunker fuel type for that category (heavy/light/bio), so the bunker-ROB and
+    event-ROB tables use the form's predefined fuel names (e.g. light -> LSMGO).
+    Only the displayed label changes; the source columns are untouched. Falls back
+    to the built-in label when the vessel hasn't configured that category."""
+    labels = bunker_fuel_types or {}
+    return [({**fs, "type": labels[fs["category"]]} if labels.get(fs.get("category")) else fs)
+            for fs in FUEL_SPEC]
 
 
 @dataclass

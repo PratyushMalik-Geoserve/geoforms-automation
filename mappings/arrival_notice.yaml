@@ -32,6 +32,6 @@ tables:
     rob_unit: kg
     fuels:
       - {fuelType: "VLSFO", rob: TotalHfoRob, me: MeVlsHfoConsumptionMass, ae: AeVlsHfoConsumptionMass, boiler: BoilerVslHfoConsumptionMass}
-      - {fuelType: "ULSMGO", rob: TotalMdoMgoRob, me: MeVlsMdoMgoConsumptionMass, ae: AeVlsMdoMgoConsumptionMass}
+      - {fuelType: "LSMGO", rob: TotalMdoMgoRob, me: MeVlsMdoMgoConsumptionMass, ae: AeVlsMdoMgoConsumptionMass}
   fuelchangeoverrob: {builder: manual}
   atseaeventrobdetails: {builder: manual}

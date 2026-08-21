@@ -405,18 +405,24 @@ def build_form_object(
                     if val is not None:
                         fo[fld] = val
 
-    # 3f. DWT (a vessel constant) and Displacement are recorded on cargo-op / event
-    # rows, not the report row, so the report row's own value is usually blank.
-    # Carry the most recent non-empty value forward (kg -> MT) when the report row
-    # didn't supply one.
+    # 3f. DWT, Displacement and the drafts are recorded on cargo-op / passage rows,
+    # not the report row, so an in-port noon's own value is usually blank. Carry the
+    # most recent non-empty value forward and apply the field's own transform
+    # (kg -> MT for dwt/displacement; round for the drafts).
     if _src_sorted is not None:
-        for fld, col in (("dwt", "Deadweight"), ("displacement", "Displacement")):
-            if fld in spec.fields and not fo.get(fld):
-                raw = _lookback_value(row, _src_sorted, col)
-                if raw is not None:
-                    mt = T.kg_to_mt(raw)
-                    if mt is not None:
-                        fo[fld] = mt
+        for fld, col in (("dwt", "Deadweight"), ("displacement", "Displacement"),
+                         ("fwddraft", "DraftFore"), ("aftdraft", "DraftAft"),
+                         ("meandraft", "MeanDraft")):
+            if fld not in spec.fields or fo.get(fld):
+                continue
+            raw = _lookback_value(row, _src_sorted, col)
+            if raw is None:
+                continue
+            fm = mapping.fields.get(fld)
+            tname = (fm.transform if fm else None) or _AUTO_TRANSFORM.get(spec.fields[fld].type, "identity")
+            val = T.apply_transform(tname, raw, fm.params if fm else None)
+            if not T.is_empty(val):
+                fo[fld] = val
 
     # 4. tables.
     tables_filled: dict[str, int] = {}
@@ -446,24 +452,30 @@ def build_form_object(
             for tname, rows in to_form_tables(agg, table_names, fo.get("location", "")).items():
                 fo[tname] = rows
                 tables_filled[tname] = len(rows)
-            # "Since last report" cumulative distance = window sums (they span the
-            # intervening event rows). At BERTH the window still sums the approach
-            # passage, but the analyst attributes that distance to the passage
-            # reports and leaves the berth noon blank — so suppress distance for
-            # in-port berth noons (NoonPort/NoonStoppage). A river/canal transit
-            # (NoonRiver) IS actively making way, so it keeps its distance. Also
-            # drop a zero distance (e.g. a stationary arrival) that the analyst
-            # leaves blank. `distbyspeedlognm` = DistanceThroughWater (speed-log);
-            # `enginedistance` needs propeller pitch x rpm and is left for the crew.
+            # "Since last report" cumulative distances = window sums (they span the
+            # intervening event rows); a zero distance is left blank.
+            #   * Observed Distance (over ground): at BERTH the window still sums the
+            #     approach passage, but the analyst attributes that to the passage
+            #     reports and blanks the berth noon — so suppress it for in-port berth
+            #     noons (NoonPort/NoonStoppage). A river/canal transit (NoonRiver)
+            #     keeps it.
+            #   * Dist By Speed Log (through water) is filled WHENEVER the vessel made
+            #     way in the window, including in port (e.g. a shift to berth).
+            #   * Engine Distance needs propeller pitch x the rpm counter, which the
+            #     extract lacks, so it is never set (left for the crew).
             berth = fo.get("location") == "In Port" and row.get("EventType") != "NoonRiver"
-            for fld, dval in (("observeddistancesincelastreport", agg.obs_distance_nm),
-                              ("distbyspeedlognm", agg.engine_distance_nm)):
-                if fld not in spec.fields:
-                    continue
-                if berth or dval is None or dval <= 0.05:
-                    fo.pop(fld, None)
+            od = agg.obs_distance_nm
+            if "observeddistancesincelastreport" in spec.fields:
+                if berth or not od or od <= 0.05:
+                    fo.pop("observeddistancesincelastreport", None)
                 else:
-                    fo[fld] = f"{dval:.2f}"
+                    fo["observeddistancesincelastreport"] = f"{od:.2f}"
+            dl = agg.engine_distance_nm
+            if "distbyspeedlognm" in spec.fields:
+                if not dl or dl <= 0.05:
+                    fo.pop("distbyspeedlognm", None)
+                else:
+                    fo["distbyspeedlognm"] = f"{dl:.2f}"
             # A noon-at-sea's Obs Speed is the PERIOD AVERAGE (window distance /
             # window duration). Arrivals/departures keep their own segment speed
             # (a window average would wrongly include port idle time).

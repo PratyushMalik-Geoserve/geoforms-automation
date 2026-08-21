@@ -371,7 +371,10 @@ def _event_rows(agg: ReportAggregate, at_sea: bool) -> list[dict]:
     sub_key = type_key + "bunkerrobdetails"
     out = []
     for e in agg.events:
-        obj = {type_key: e.name,
+        # The event-type column is a SELECT whose predefined options are UPPERCASE
+        # (e.g. "SHIFTING TO BERTH", "IDLE IN PORT", "LOADING"); emit that exact
+        # casing or the dropdown renders blank.
+        obj = {type_key: e.name.upper() if e.name else e.name,
                "startTime": _fmt_dt(e.start_dt, off), "endTime": _fmt_dt(e.end_dt, off)}
         if e.obs_distance:
             obj["observeddistance"] = _fmt(e.obs_distance)

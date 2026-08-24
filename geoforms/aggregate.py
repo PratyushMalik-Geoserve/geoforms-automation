@@ -24,15 +24,21 @@ from . import transforms as T
 from .eventdata import parse_event_report_data
 
 # Per-fuel ROB column (validation) + per-use consumption columns (kg -> MT).
+# Consumption reads the GRADE-TOTAL column per consumer (MeHfoConsumptionMass,
+# not MeVlsHfoConsumptionMass): the vessel's single heavy / light grade is set in
+# config, so summing the grade-total guarantees nothing is missed whichever
+# sulphur grade the vessel physically burns. ROB likewise reads the Total*Rob
+# roll-up. The consumer breakdown (propulsion=Me, generator=Ae, boiler, igs) is
+# kept because the form asks for it.
 FUEL_SPEC = [
     {
         "type": "VLSFO",
         "category": "heavy",
         "rob": "TotalHfoRob",
         "uses": {
-            "propulsion": "MeVlsHfoConsumptionMass",
-            "generator": "AeVlsHfoConsumptionMass",
-            "boiler": "BoilerVslHfoConsumptionMass",
+            "propulsion": "MeHfoConsumptionMass",
+            "generator": "AeHfoConsumptionMass",
+            "boiler": "BoilerHfoConsumptionMass",
         },
     },
     {
@@ -40,7 +46,9 @@ FUEL_SPEC = [
         "category": "light",
         "rob": "TotalMdoMgoRob",
         "uses": {
-            "generator": "AeVlsMdoMgoConsumptionMass",
+            "propulsion": "MeMdoMgoConsumptionMass",
+            "generator": "AeMdoMgoConsumptionMass",
+            "boiler": "BoilerMdoMgoConsumptionMass",
             "igs": "InertGasGeneratorMdoMgoConsumptionMass",
         },
     },

@@ -8,7 +8,7 @@ def _row(et, lt, utc, hfo_rob, me=0.0, ae=0.0, rid="0", used_for=None):
         "Id": rid, "EventType": et, "SortNumber": "1",
         "LocalTime": lt, "UniversalTimeCoordinated": utc,
         "TotalHfoRob": str(hfo_rob), "TotalMdoMgoRob": "380637",
-        "MeVlsHfoConsumptionMass": str(me), "AeVlsHfoConsumptionMass": str(ae),
+        "MeHfoConsumptionMass": str(me), "AeHfoConsumptionMass": str(ae),
         "Latitude": "-0.404", "Longitude": "-0.775", "DistanceOverGround": "1852",
     }
     if used_for:

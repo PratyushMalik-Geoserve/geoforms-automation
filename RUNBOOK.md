@@ -58,8 +58,8 @@ Run these from inside the repo folder. `PY` below = your Python
 | A3 | Vessels are configured | `python -m geoforms list` | lists `eagle_passos` + its reports |
 | A4 | The form is found & parsed | `python -m geoforms explain --vessel eagle_passos --report noon --date 2026-07-13` | prints the field table (Part C) |
 | A5 | A full dry run works | `python -m geoforms run --vessel eagle_passos --report noon --date 2026-07-13 --dry-run` | `[OK ]`, writes files to `output/` |
-| A6 | The generated email looks right | open `output\eagle_passos\noon_2026-07-13.eml` (double-click) | opens a draft to forms@geoserves.com with the code block |
-| A7 | The code decrypts back correctly | `python tools/decode_code.py output\eagle_passos\noon_2026-07-13.code.txt` | prints the form object as JSON |
+| A6 | The generated email looks right | open `output\eagle_passos\eml\noon_2026-07-13.eml` (double-click) | opens a draft to forms@geoserves.com with the code block |
+| A7 | The code decrypts back correctly | `python tools/decode_code.py output\eagle_passos\code\noon_2026-07-13.code.txt` | prints the form object as JSON |
 
 If A1–A2 fail → environment problem (re-run `setup.ps1`). If A4–A7 fail →
 read the error; it will name the file/field.
@@ -149,7 +149,7 @@ whole code is byte-identical to what the real form produces:
 3. Decode BOTH and compare:
    ```
    python tools/decode_code.py "<paste the code from the browser>"   > browser.json
-   python tools/decode_code.py output\eagle_passos\noon_2026-07-13.code.txt > pipeline.json
+   python tools/decode_code.py output\eagle_passos\code\noon_2026-07-13.code.txt > pipeline.json
    ```
 4. Diff `browser.json` vs `pipeline.json`. Every field that matches is proven
    correct. Every field that differs tells you exactly what to fix in the
@@ -409,7 +409,7 @@ python -m geoforms poll --vessel eagle_passos --fetch --fresh --since 2026-06-01
 ```
 2. Find the target report in the preview and open its JSON:
    ```powershell
-   Get-Content output\eagle_passos\departure_2026-06-28T1842_BeginOfSeaPassage.json
+   Get-Content output\eagle_passos\json\departure_2026-06-28T1842_BeginOfSeaPassage.json
    ```
    Confirm it's `[OK]` and its event table is complete (Loading slice + Shifting
    from Last Berth to Sea, sensible "since last report" numbers). **If it's
@@ -467,10 +467,11 @@ and alert `SOURCE_COPY_TO`. **A trailing `[HELD]` at the end of a batch is norma
 ### 6.11 Verifying a report (any time, no side effects)
 ```powershell
 python -m geoforms explain --vessel eagle_passos --report noon --date 2026-06-30       # field-by-field trace
-python -m geoforms decode  output\eagle_passos\noon_2026-06-30T1200_NoonPort.code.txt   # decrypt the code to JSON
+python -m geoforms decode  output\eagle_passos\code\noon_2026-06-30T1200_NoonPort.code.txt   # decrypt the code to JSON
 ```
-Also inspect, under `output\eagle_passos\`: `*.eml` (the exact email), `*.json`
-(decoded form object — check the event table), `source\*.csv` (the raw rows used).
+Files are split by type under `output\eagle_passos\`: `eml\*.eml` (the exact
+email), `code\*.code.txt` (the encrypted code), `json\*.json` (decoded form
+object — check the event table), `source\*.csv` (the raw rows used).
 
 ### 6.12 Gotchas
 - **`--send` is mandatory to actually email.** No `--send` = safe dry run.
@@ -494,5 +495,5 @@ python -m geoforms poll --vessel eagle_passos --fetch --fresh --dry-run
 python -m geoforms poll --vessel eagle_passos --fetch --fresh --send
 
 # Decode any code back to JSON (compare pipeline vs. a real browser submission)
-python -m geoforms decode output\eagle_passos\noon_2026-07-13T1200_NoonPort.code.txt
+python -m geoforms decode output\eagle_passos\code\noon_2026-07-13T1200_NoonPort.code.txt
 ```

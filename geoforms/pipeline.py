@@ -297,17 +297,24 @@ def _deliver(vessel, settings, report, report_row, store, spec, mapping, dry_run
                        message=message, recipient=recipient, subject=subject, code=code,
                        verify_notes=build.verify_notes, warnings=build.warnings)
 
-    out_dir = settings.path("output_dir") / vessel.key
-    out_dir.mkdir(parents=True, exist_ok=True)
+    # Each artifact type goes in its own per-vessel subfolder:
+    # output/<vessel>/{eml,code,json,source}/
+    def _artifact(sub: str, name: str) -> Path:
+        d = settings.path("output_dir") / vessel.key / sub
+        d.mkdir(parents=True, exist_ok=True)
+        return d / name
+
     if dry_run:
-        (out_dir / f"{stem}.eml").write_text(
-            emailbody.build_eml(recipient, subject, content, as_html=as_html), encoding="utf-8")
-        result.artifacts["eml"] = str(out_dir / f"{stem}.eml")
-        (out_dir / f"{stem}.code.txt").write_text(code, encoding="utf-8")
-        result.artifacts["code"] = str(out_dir / f"{stem}.code.txt")
+        p = _artifact("eml", f"{stem}.eml")
+        p.write_text(emailbody.build_eml(recipient, subject, content, as_html=as_html), encoding="utf-8")
+        result.artifacts["eml"] = str(p)
+        p = _artifact("code", f"{stem}.code.txt")
+        p.write_text(code, encoding="utf-8")
+        result.artifacts["code"] = str(p)
     if settings.runtime.get("write_debug_json", True):
-        (out_dir / f"{stem}.json").write_text(json.dumps(fo, indent=2, ensure_ascii=False), encoding="utf-8")
-        result.artifacts["json"] = str(out_dir / f"{stem}.json")
+        p = _artifact("json", f"{stem}.json")
+        p.write_text(json.dumps(fo, indent=2, ensure_ascii=False), encoding="utf-8")
+        result.artifacts["json"] = str(p)
     if source_rows:
         result.artifacts["source"] = _export_source(settings, vessel.key, stem, source_rows)
 

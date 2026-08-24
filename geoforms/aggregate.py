@@ -161,6 +161,25 @@ def _local_dt(row: dict) -> datetime | None:
     return T._parse_dt(row.get("LocalTime"))
 
 
+def _rob_at(rows: list[dict], t: datetime | None, col: str) -> float | None:
+    """Raw ROB of `col` at time `t` = the last row (rows sorted by LocalTime) at or
+    before t with a non-empty value. ROB is a step reading recorded per row, so
+    this is the fuel remaining at that instant."""
+    if t is None:
+        return None
+    best = None
+    for r in rows:
+        rt = _local_dt(r)
+        if rt is None:
+            continue
+        if rt > t:
+            break
+        v = _num(r, col)
+        if v is not None:
+            best = v
+    return best
+
+
 def _offset_min(row: dict) -> int:
     lw = T._parse_dt(row.get("LocalTime"))
     uw = T._parse_dt(row.get("UniversalTimeCoordinated"))
@@ -309,10 +328,18 @@ def aggregate_report(report_row: dict, all_rows: list[dict],
                         for use, mt in uses.items():
                             d = acc.setdefault(ftype, {})
                             d[use] = round(d.get(use, 0.0) + mt, 3)
+            # One fuel row PER fuel type, each with its ROB start/end (the
+            # logabstract ROB readings at the event's boundaries, kg -> MT) — shown
+            # even when that fuel wasn't consumed during the event.
             for fs in fuel_spec:
-                u = acc.get(fs["type"])
-                if u:
-                    ev.fuels.append(FuelLine(fs["type"], uses=u, consumption=round(sum(u.values()), 3)))
+                u = acc.get(fs["type"]) or {}
+                rs = _rob_at(rows, a, fs["rob"])
+                re_ = _rob_at(rows, b, fs["rob"])
+                ev.fuels.append(FuelLine(
+                    fs["type"],
+                    rob_start=round(rs / 1000.0, 2) if rs is not None else None,
+                    rob_end=round(re_ / 1000.0, 2) if re_ is not None else None,
+                    uses=u, consumption=round(sum(u.values()), 3) if u else 0.0))
             events.append(ev)
 
     # "since last report" cumulative distances/speed = window sums (not the
@@ -385,6 +412,10 @@ def _event_rows(agg: ReportAggregate, at_sea: bool) -> list[dict]:
         sub = []
         for f in e.fuels:
             fr = {"fuelType": f.fuel_type}
+            if f.rob_start is not None:
+                fr["robstart"] = _fmt(f.rob_start)     # ROB Start (MT)
+            if f.rob_end is not None:
+                fr["robend"] = _fmt(f.rob_end)         # ROB End (MT)
             for use, v in f.uses.items():
                 if v:
                     fr[use] = _fmt(v)

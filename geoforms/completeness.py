@@ -28,6 +28,12 @@ def _dt(row: dict) -> datetime | None:
     return _parse_dt(row.get("LocalTime"))
 
 
+def _utc(row: dict) -> datetime | None:
+    """Real (UTC) instant of a row. DurationSinceLastReport is measured against
+    this, so gaps must be too. Falls back to LocalTime if UTC is absent."""
+    return _parse_dt(row.get("UniversalTimeCoordinated")) or _parse_dt(row.get("LocalTime"))
+
+
 def _dur(row: dict) -> float | None:
     v = row.get("DurationSinceLastReport")
     try:
@@ -92,7 +98,17 @@ def _timeline_contiguous(report_row: dict, timeline: list[dict],
     predecessor REPORT as well as a missing event — a gap means the row that
     should sit there hasn't arrived yet. The walk stops when it reaches the
     previous report (window complete) or the start of the fetched data with no
-    gaps (predecessor simply older than the window)."""
+    gaps (predecessor simply older than the window).
+
+    Gaps are measured in UTC (UniversalTimeCoordinated), because
+    DurationSinceLastReport is real elapsed time. A vessel on an ocean passage
+    advances/retards its clock as it crosses longitudes, and the source can even
+    stamp adjacent rows with different offsets, so a LocalTime gap disagrees with
+    the duration on every offset change and would spuriously read as a missing
+    row. Ordering is by UTC for the same reason."""
+    timeline = sorted(timeline, key=lambda r: (
+        str(r.get("UniversalTimeCoordinated") or r.get("LocalTime") or ""),
+        str(r.get("SortNumber", ""))))
     rid, rlt = str(report_row.get("Id")), str(report_row.get("LocalTime"))
     try:
         idx = next(i for i, r in enumerate(timeline)
@@ -104,7 +120,7 @@ def _timeline_contiguous(report_row: dict, timeline: list[dict],
     steps = 0
     while k > 0:
         cur, prev = timeline[k], timeline[k - 1]
-        a, b, dur = _dt(prev), _dt(cur), _dur(cur)
+        a, b, dur = _utc(prev), _utc(cur), _dur(cur)
         if a is None or b is None or dur is None:
             k -= 1
             continue

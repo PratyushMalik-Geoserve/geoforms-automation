@@ -193,7 +193,14 @@ code diverge from the form's CryptoJS, it fails.
   now wired from `eventreports` via `table: eventdata` — see `mappings/_common.yaml`.
   Units there differ (Kelvin, Pascal, radians) and are converted by transforms.
   `fuels` (bunker BDNs) was empty in the sample. See RUNBOOK Part D.
-- 🔜 Some nested tables (upcoming ports, berthing, fuel changeover, BDN bunker
-  lines) are `builder: manual` placeholders; the bunker-ROB-by-fuel table is
-  implemented as a starter.
+- ✅ The consumption / ROB tables are fully built by the aggregate engine
+  (`formobject.py` step 4b overrides the mapping's `builder: manual`): per-fuel
+  bunker-ROB (`in/atseabunkerrobdetails`) and per-event ROB start/end + per-use
+  consumption (`in/atseaeventrobdetails`). BDN bunker lines are built by the
+  pipeline's bunker-report path from `fuels` + the `Bunkering` event.
+- 🔜 Still `builder: manual` (left blank on the form for the crew): forward-looking
+  planning sub-tables only — `upcomingPorts`, `expectedrobandintake`,
+  `berthingdetails`, `fuelchangeoverrob`. These are not in the noon/event source;
+  `fuelchangeoverrob` *could* be derived from Begin/EndFuelChangeOver events if
+  GeoServe requires it (currently unmapped by design).
 ```

@@ -1,0 +1,47 @@
+# ============================================================================
+#  Vessel: EAGLE PASSOS
+#  One file per vessel. Copy this to add another vessel, then change the values
+#  and drop that vessel's form HTML under forms/<key>/.
+# ============================================================================
+
+key: eagle_hanover          # must match the filename and the forms/<key>/ folder
+ship_id: 22               # the Delta Sharing ShipId filter for this vessel
+imo: "9398723"
+vessel_name: EAGLE HANOVER
+vessel_code: EAHN
+client_name: Geoserve      # drives which recipient the form targets
+is_barge: false
+
+# Path to this vessel's offline form HTML (relative to repo root).
+# The pipeline reads the form-specific metadata (refId, principalId, clientIds,
+# formIdentifier, version, select options, recipient email) straight from here,
+# so you do NOT need to copy those into this file — just keep the HTML current.
+form_html: "forms/eagle_hanover/GeoPerform-EAGLE HANOVER.html"
+
+# Optional: per-vessel Delta Sharing profile. If omitted, the pipeline uses
+# DELTA_SHARING_PROFILE from .env.
+delta_sharing_profile: "credentials/delta_sharing_profile.json"
+
+# Master's name. The officers extract is frequently empty, so this fallback is
+# used when no active Master is found in the data. Update on crew change, or
+# leave blank to send the field empty.
+master:
+  first_name: ""
+  last_name: ""
+
+# Report types enabled for this vessel (must exist as mappings/<report>.yaml
+# and as a <...>Form in the HTML).
+reports:
+  noon: NoonReportForm
+  arrival: ArrivalNoticeForm
+  departure: DepartureNoticeForm
+  bunker: BunkerReportForm
+
+# Bunker-form fuel types available for THIS vessel, by category. The bunker report
+# maps the lifted mass to one of these (never to the raw StereoType): heavy mass
+# (BunkeringHfoMass) -> heavy; light mass (BunkeringMdoMgoMass) -> light; bio
+# (BunkeringBioFuelMass) -> bio. Values MUST be exact form options (here: VLSFO,
+# LSMGO). Add/adjust per the vessel's actual bunker-form dropdown.
+bunker_fuel_types:
+  heavy: VLSFO (>20 CST)
+  light: LSMGO

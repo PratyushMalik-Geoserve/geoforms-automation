@@ -17,7 +17,8 @@ from typing import Any
 
 from . import classification as C
 from . import transforms as T
-from .aggregate import aggregate_report, collect_cargo_ops, fuel_spec_for, to_form_tables
+from .aggregate import (aggregate_report, changeover_labels, collect_cargo_ops,
+                        collect_changeovers, fuel_spec_for, to_form_tables)
 from .config import VesselConfig
 from .datastore import Datastore
 from .eventdata import get_path, load_event_data_for_row
@@ -442,12 +443,15 @@ def build_form_object(
             fo[tname] = rows
             tables_filled[tname] = len(rows)
 
-    # 4b. Event proration -> bunker-ROB + event-ROB tables (point 10).
+    # 4b. Event proration -> bunker-ROB + event-ROB + fuel-changeover tables.
     if mapping.source_table == "logabstractentries" and C.is_report(row.get("EventType", "")):
         try:
+            fspec = fuel_spec_for(vessel.raw.get("bunker_fuel_types"))
+            co_labels = changeover_labels(str(vessel.form_html), fspec)
             agg = aggregate_report(row, store.rows(mapping.source_table) + (extra_rows or []),
-                                   fuel_spec=fuel_spec_for(vessel.raw.get("bunker_fuel_types")),
-                                   cargo_ops=collect_cargo_ops(store))
+                                   fuel_spec=fspec,
+                                   cargo_ops=collect_cargo_ops(store),
+                                   changeovers=collect_changeovers(store, fspec, co_labels))
             table_names = {n for n, f in spec.fields.items() if f.is_table}
             for tname, rows in to_form_tables(agg, table_names, fo.get("location", "")).items():
                 fo[tname] = rows

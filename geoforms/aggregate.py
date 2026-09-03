@@ -15,8 +15,10 @@ chain each segment sits inside exactly one report, so it maps 1:1.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from . import classification as C
@@ -53,6 +55,33 @@ FUEL_SPEC = [
         },
     },
 ]
+
+
+# Machinery-level consumption for the FUEL CHANGEOVER table, per fuel category.
+# Grade-total columns (like FUEL_SPEC) so nothing is missed. The form's "Used For"
+# columns are operation-based (maneuver, L/D, deballast, cargo heating, tank
+# cleaning, flushing) with no source column, so only the machine-based ones below
+# are filled; the rest stay blank. In the Consumption group: Main = propulsion,
+# Aux = every other machine summed, Total = Main + Aux.
+CHANGEOVER_MACHINES = {
+    "heavy": {
+        "propulsion": ["MeHfoConsumptionMass"],
+        "generator": ["AeHfoConsumptionMass"],
+        "boiler": ["BoilerHfoConsumptionMass"],
+        "igs": ["InertGasGeneratorHfoConsumptionMass"],
+        "incinerator": ["IncineratorHfoConsumptionMass"],
+        "others": ["MGEHfoConsumptionMass", "OtherAndVirtualHfoConsumptionsMass"],
+    },
+    "light": {
+        "propulsion": ["MeMdoMgoConsumptionMass"],
+        "generator": ["AeMdoMgoConsumptionMass"],
+        "boiler": ["BoilerMdoMgoConsumptionMass"],
+        "igs": ["InertGasGeneratorMdoMgoConsumptionMass"],
+        "incinerator": ["IncineratorMdoMgoConsumptionMass"],
+        "others": ["MGEMdoMgoConsumptionMass", "OtherAndVirtualMdoMgoConsumptionsMass"],
+    },
+}
+_CHANGEOVER_AUX = ("generator", "boiler", "igs", "incinerator", "others")
 
 
 def fuel_spec_for(bunker_fuel_types: dict | None = None) -> list[dict]:
@@ -122,6 +151,191 @@ def _to_float_or_none(v):
     return None if T.is_empty(v) else T._to_float(v)
 
 
+# --------------------------------------------------------------------------- #
+# Fuel changeover: Begin/EndFuelChangeOver pairs, sliced per report window.
+# --------------------------------------------------------------------------- #
+def vessel_fuel_options(form_html: str | Path) -> list[str]:
+    """The exact `vesselFuelType` option strings the form offers (e.g.
+    'VLSFO (>20 CST)', 'VLSFO (<=20 CST)', 'LSMGO'). These are the verbatim values
+    the changeover grade-selects and per-fuel rows must carry, or the dropdown
+    renders blank. Read from the fuelgradefrom select's options in the form HTML."""
+    try:
+        html = Path(form_html).read_text(encoding="utf-8", errors="ignore")
+    except Exception:
+        return []
+    m = re.search(r'"name"\s*:\s*"fuelgradefrom".*?"options"\s*:\s*(\[.*?\])', html, re.S)
+    if not m:
+        return []
+    seen, out = set(), []
+    for v in re.findall(r'"value"\s*:\s*"([^"]+)"', m.group(1)):
+        if v and v not in seen:
+            seen.add(v)
+            out.append(v)
+    return out
+
+
+def changeover_labels(form_html: str | Path, fuel_spec: list[dict]) -> dict:
+    """Map each fuel category ('heavy'/'light') to the exact form fuel-type label.
+    Heavy prefers the '>20 CST' VLSFO variant (per the vessel decision); light takes
+    the LSMGO option. Falls back to the fuel_spec label if the form lists none."""
+    opts = vessel_fuel_options(form_html)
+    labels: dict[str, str] = {}
+    for fs in fuel_spec:
+        cat = fs.get("category")
+        base = ((fs.get("type") or "").upper().split() or [""])[0]
+        matches = [o for o in opts if base and base in o.upper()]
+        if cat == "heavy":
+            pick = next((o for o in matches if ">20" in o.replace(" ", "")),
+                        matches[0] if matches else fs.get("type"))
+        else:
+            pick = matches[0] if matches else fs.get("type")
+        if cat:
+            labels[cat] = pick
+    return labels
+
+
+def _grade_family(token: str | None) -> str | None:
+    """Classify an ISO 8217 grade token into 'heavy' (residual, RMx / *HFO*) or
+    'light' (distillate, DMx / *MGO*/*MDO*)."""
+    t = (token or "").strip().upper()
+    if not t:
+        return None
+    if t[0] == "R" or any(k in t for k in ("HFO", "HSFO", "VLSFO")):
+        return "heavy"
+    if t[0] == "D" or any(k in t for k in ("MGO", "MDO", "LSMGO")):
+        return "light"
+    return None
+
+
+def _grade_tokens(row: dict) -> list[str]:
+    raw = str(row.get("MeFuelType") or row.get("AeFuelTypes") or "")
+    return [t.strip() for t in raw.split(",") if t.strip()]
+
+
+def _changeover_direction(begin_row: dict, end_row: dict, labels: dict) -> tuple[str, str]:
+    """From = the main-engine grade at Begin; To = the NEW grade at End (the token
+    present at End but not at Begin). Falls back to the opposite family."""
+    b_toks = _grade_tokens(begin_row)
+    e_toks = _grade_tokens(end_row)
+    from_fam = _grade_family(b_toks[0]) if b_toks else None
+    new = next((t for t in e_toks if t not in b_toks), e_toks[0] if e_toks else None)
+    to_fam = _grade_family(new)
+    if from_fam and not to_fam:
+        to_fam = "light" if from_fam == "heavy" else "heavy"
+    if to_fam and not from_fam:
+        from_fam = "light" if to_fam == "heavy" else "heavy"
+    return (labels.get(from_fam or "heavy", ""), labels.get(to_fam or "light", ""))
+
+
+@dataclass
+class Changeover:
+    """A Begin->End fuel changeover. Times are UTC (pro-ration is by real elapsed
+    time). `fuels` maps category -> {label, rob_begin_mt, machines{machine: MT}}."""
+    begin_utc: datetime
+    end_utc: datetime
+    from_label: str
+    to_label: str
+    fuels: dict
+    total_distance_nm: float
+    total_hours: float
+
+
+@dataclass
+class ChangeoverSlice:
+    """One report-window slice of a changeover (pro-rated). Times are LOCAL."""
+    from_label: str
+    to_label: str
+    distance_nm: float
+    start_local: datetime
+    end_local: datetime
+    fuels: list   # [{label, rob_start, rob_end, machines{machine: MT}}]
+
+
+def collect_changeovers(store, fuel_spec: list[dict], labels: dict) -> list[Changeover]:
+    """Pair every BeginFuelChangeOver with the next EndFuelChangeOver and total the
+    distance (over ground) and per-fuel, per-machine consumption over the span."""
+    cached = getattr(store, "_changeovers_cache", None)
+    if cached is not None:
+        return cached
+    rows = sorted(store.rows("logabstractentries"),
+                  key=lambda r: (str(r.get("UniversalTimeCoordinated") or r.get("LocalTime") or ""),
+                                 str(r.get("SortNumber", ""))))
+    out: list[Changeover] = []
+    i = 0
+    while i < len(rows):
+        if rows[i].get("EventType") == "BeginFuelChangeOver":
+            begin = rows[i]
+            end = next((rows[j] for j in range(i + 1, len(rows))
+                        if rows[j].get("EventType") == "EndFuelChangeOver"), None)
+            if end is not None:
+                b, e = _utc_dt(begin), _utc_dt(end)
+                if b and e and e > b:
+                    win = [r for r in rows if (_utc_dt(r) or b) > b and (_utc_dt(r) or b) <= e]
+                    dist_m = sum((_num(r, "DistanceOverGround") or 0.0) for r in win)
+                    fuels: dict = {}
+                    for fs in fuel_spec:
+                        cat = fs.get("category")
+                        machines = CHANGEOVER_MACHINES.get(cat or "", {})
+                        mtot = {}
+                        for m, cols in machines.items():
+                            s = sum(_mt(r, c) for r in win for c in cols)
+                            if s:
+                                mtot[m] = round(s, 3)
+                        rob0 = _num(begin, fs["rob"])
+                        fuels[cat] = {"label": labels.get(cat or "", fs.get("type")),
+                                      "rob_begin_mt": rob0 / 1000.0 if rob0 is not None else None,
+                                      "machines": mtot}
+                    frm, to = _changeover_direction(begin, end, labels)
+                    out.append(Changeover(
+                        begin_utc=b, end_utc=e, from_label=frm, to_label=to, fuels=fuels,
+                        total_distance_nm=round(dist_m / 1852.0, 2),
+                        total_hours=round((e - b).total_seconds() / 3600.0, 6)))
+        i += 1
+    try:
+        store._changeovers_cache = out
+    except Exception:
+        pass
+    return out
+
+
+def _slice_changeovers(changeovers: list[Changeover], cov_start_utc: datetime | None,
+                       cov_end_utc: datetime | None, offset_min: int) -> list[ChangeoverSlice]:
+    """Clip each changeover to this report's window [cov_start, cov_end] (UTC) and
+    pro-rate distance + consumption by the slice's time fraction; ROB start/end
+    chain from the changeover's opening ROB minus the pro-rated consumption so each
+    slice's ROB drop equals its consumption. Display times are LOCAL (report offset)."""
+    if cov_end_utc is None:
+        return []
+    slices: list[ChangeoverSlice] = []
+    for co in changeovers:
+        if co.end_utc <= (cov_start_utc or co.begin_utc) or co.begin_utc >= cov_end_utc:
+            continue
+        s = max(co.begin_utc, cov_start_utc) if cov_start_utc else co.begin_utc
+        e = min(co.end_utc, cov_end_utc)
+        if e <= s:
+            continue
+        total_h = co.total_hours or ((co.end_utc - co.begin_utc).total_seconds() / 3600.0) or None
+        frac = ((e - s).total_seconds() / 3600.0 / total_h) if total_h else 1.0
+        frac_before = ((s - co.begin_utc).total_seconds() / 3600.0 / total_h) if total_h else 0.0
+        fuels = []
+        for cat, fd in co.fuels.items():
+            machines = {m: round(v * frac, 3) for m, v in fd["machines"].items() if v}
+            fuel_total = sum(fd["machines"].values())
+            rob_begin = fd.get("rob_begin_mt")
+            rob_start = rob_end = None
+            if rob_begin is not None:
+                rob_start = round(rob_begin - fuel_total * frac_before, 2)
+                rob_end = round(rob_start - fuel_total * frac, 2)
+            fuels.append({"label": fd["label"], "rob_start": rob_start,
+                          "rob_end": rob_end, "machines": machines})
+        off = timedelta(minutes=offset_min)
+        slices.append(ChangeoverSlice(
+            from_label=co.from_label, to_label=co.to_label,
+            distance_nm=round(co.total_distance_nm * frac, 2),
+            start_local=s + off, end_local=e + off, fuels=fuels))
+    return slices
+
+
 @dataclass
 class EventLine:
     name: str
@@ -152,6 +366,7 @@ class ReportAggregate:
     engine_distance_nm: float | None = None
     obs_speed_kn: float | None = None
     duration_h: float | None = None
+    changeovers: list = field(default_factory=list)   # ChangeoverSlice per window overlap
 
 
 # --------------------------------------------------------------------------- #
@@ -167,6 +382,12 @@ def _mt(row: dict, col: str) -> float:
 
 def _local_dt(row: dict) -> datetime | None:
     return T._parse_dt(row.get("LocalTime"))
+
+
+def _utc_dt(row: dict) -> datetime | None:
+    """Real (UTC) instant of a row. Changeover pro-ration is by real elapsed time,
+    so its arithmetic uses this, not LocalTime (which jumps on clock changes)."""
+    return T._parse_dt(row.get("UniversalTimeCoordinated")) or T._parse_dt(row.get("LocalTime"))
 
 
 def _rob_at(rows: list[dict], t: datetime | None, col: str) -> float | None:
@@ -234,7 +455,8 @@ def _maneuver_label(a: datetime, b: datetime, event_at: dict) -> tuple[str | Non
 
 def aggregate_report(report_row: dict, all_rows: list[dict],
                      fuel_spec: list[dict] | None = None,
-                     cargo_ops: list[CargoOp] | None = None) -> ReportAggregate:
+                     cargo_ops: list[CargoOp] | None = None,
+                     changeovers: list[Changeover] | None = None) -> ReportAggregate:
     fuel_spec = fuel_spec or FUEL_SPEC
     rows = sorted(all_rows, key=lambda r: (str(r.get("LocalTime", "")), str(r.get("SortNumber", ""))))
 
@@ -359,11 +581,17 @@ def aggregate_report(report_row: dict, all_rows: list[dict],
     engine_distance_nm = round(tw_m / 1852.0, 2) if tw_m else None
     obs_speed_kn = round((og_m / dur_s) * 3600.0 / 1852.0, 2) if (og_m and dur_s) else None
 
+    # Fuel changeovers overlapping this window, clipped + pro-rated per report.
+    co_slices = _slice_changeovers(
+        changeovers or [],
+        _utc_dt(prev_report) if prev_report else None, _utc_dt(report_row), offset)
+
     return ReportAggregate(report_row, prev_report, cov_start, cov_end, fuels, events,
                            offset_min=offset, rob_check=rob_check,
                            obs_distance_nm=obs_distance_nm, engine_distance_nm=engine_distance_nm,
                            obs_speed_kn=obs_speed_kn,
-                           duration_h=round(dur_s / 3600.0, 2) if dur_s else None)
+                           duration_h=round(dur_s / 3600.0, 2) if dur_s else None,
+                           changeovers=co_slices)
 
 
 # --------------------------------------------------------------------------- #
@@ -437,6 +665,48 @@ def _event_rows(agg: ReportAggregate, at_sea: bool) -> list[dict]:
     return out
 
 
+def _changeover_rows(agg: ReportAggregate) -> list[dict]:
+    """Serialize the pro-rated changeover slices into the FUEL CHANGEOVER table:
+    one parent row per slice (grade from/to, distance, start/end) with a nested
+    ChangeOverROBs sub-table (ROB start/end + machinery consumption per fuel)."""
+    off = agg.offset_min
+    out = []
+    for cs in agg.changeovers:
+        parent = {
+            "fuelgradefrom": cs.from_label or None,
+            "fuelgradeto": cs.to_label or None,
+            "distancecoverednm": _fmt(cs.distance_nm) if cs.distance_nm else None,
+            "fuelchangeoverstart": _fmt_dt(cs.start_local, off),
+            "fuelchangeoverend": _fmt_dt(cs.end_local, off),
+        }
+        sub = []
+        for f in cs.fuels:
+            m = f["machines"]
+            main = m.get("propulsion", 0.0)
+            aux = round(sum(m.get(k, 0.0) for k in _CHANGEOVER_AUX), 3)
+            fr = {"fuelType": f["label"]}
+            if f["rob_start"] is not None:
+                fr["robstart"] = _fmt(f["rob_start"])      # ROB Start
+            if f["rob_end"] is not None:
+                fr["remaining"] = _fmt(f["rob_end"])       # ROB End
+            for use in ("propulsion", "generator", "boiler", "igs", "incinerator", "others"):
+                if m.get(use):
+                    fr[use] = _fmt(m[use])
+            if main:
+                fr["mainEngineConsumption"] = _fmt(main)   # Main = propulsion (Me)
+            if aux:
+                fr["auxEngineConsumption"] = _fmt(aux)     # Aux = all non-propulsion
+            total = round(main + aux, 3)
+            if total:
+                fr["consumption"] = _fmt(total)            # Total = Main + Aux
+            if len(fr) > 1:
+                sub.append(fr)
+        if sub:
+            parent["ChangeOverROBs"] = sub
+        out.append({k: v for k, v in parent.items() if v is not None})
+    return out
+
+
 def to_form_tables(agg: ReportAggregate, table_names: set[str], location: str) -> dict[str, list]:
     out: dict[str, list] = {}
     at_sea = location == "At Sea"
@@ -456,4 +726,6 @@ def to_form_tables(agg: ReportAggregate, table_names: set[str], location: str) -
     event = pick("atseaeventrobdetails", "inporteventrobdetails")
     if event and (rows := _event_rows(agg, at_sea=event == "atseaeventrobdetails")):
         out[event] = rows
+    if "fuelchangeoverrob" in table_names and (rows := _changeover_rows(agg)):
+        out["fuelchangeoverrob"] = rows
     return out

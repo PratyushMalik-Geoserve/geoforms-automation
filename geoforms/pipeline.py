@@ -500,7 +500,7 @@ def run_new_reports(
     extra = [st.last_report] if st.last_report else []
     stuck: list[RunResult] = []
     total = len(candidates)
-    cnt = {"completed": 0, "sent": 0, "held": 0, "blocked": 0, "failed": 0}
+    cnt = {"completed": 0, "sent": 0, "held": 0, "blocked": 0, "failed": 0, "throttled": 0}
     consecutive_fail = 0
     aborted = False
     processed = 0
@@ -540,16 +540,19 @@ def run_new_reports(
                 consecutive_fail += 1
         elif age > hold_days:
             res = RunResult(True, vessel.key, rkey, stem,
-                            f"STUCK ({age}d old, still incomplete): {reason}", stuck=True)
+                            f"{str(r.get('LocalTime',''))[:16]} {r.get('EventType')} — STUCK "
+                            f"({age}d old, still incomplete): {reason}", stuck=True)
             results.append(res); stuck.append(res); cnt["blocked"] += 1
         else:
             res = RunResult(True, vessel.key, rkey, stem,
-                            f"HELD ({age}d, waiting for data): {reason}", held=True)
+                            f"{str(r.get('LocalTime',''))[:16]} {r.get('EventType')} — HELD "
+                            f"({age}d, waiting for data): {reason}", held=True)
             results.append(res); cnt["held"] += 1
 
         if verbose:
             print_result(res)
         else:
+            cnt["throttled"] = mailer.throttled if mailer else 0
             _progress_line(vessel.key, processed, total, cnt)
 
         if consecutive_fail >= max_fail:
@@ -693,9 +696,10 @@ def _progress_line(vessel: str, done: int, total: int, cnt: dict) -> None:
     """Single in-place status line (overwrites itself) so a long run stays inside
     one terminal line instead of scrolling thousands away."""
     rem = max(total - done, 0)
+    thr = f" throttled={cnt['throttled']:<4}" if cnt.get("throttled") else ""
     print(f"\r  {vessel:<20} {done:>5}/{total:<5}  sent={cnt['sent']:<5} "
           f"done={cnt['completed']:<5} held={cnt['held']:<4} blocked={cnt['blocked']:<4} "
-          f"fail={cnt['failed']:<4} left={rem:<5}",
+          f"fail={cnt['failed']:<4} left={rem:<5}{thr}",
           end="", flush=True)
 
 
@@ -723,6 +727,12 @@ def print_grand_total(totals: dict, dry_run: bool) -> None:
     if totals.get("remaining"):
         print(f"   NOT processed (aborted vessels)   : {totals['remaining']}"
               f"  across {totals.get('aborted_vessels', 0)} vessel(s)")
+    try:
+        from .graph_mailer import GraphMailer
+        if GraphMailer.throttled:
+            print(f"   throttled retries (Graph)         : {GraphMailer.throttled}")
+    except Exception:
+        pass
     print(f"{line}", flush=True)
 
 

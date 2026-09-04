@@ -69,6 +69,7 @@ class GraphConfig:
 class GraphMailer:
     # Shared across per-report instances so the rate limit holds for the whole run.
     _last_send_monotonic: float = 0.0
+    throttled: int = 0   # count of transient retries (surfaced in the run summary)
 
     def __init__(self, cfg: GraphConfig):
         self.cfg = cfg
@@ -180,6 +181,7 @@ class GraphMailer:
         if wait is None:
             wait = 2.0 ** attempt
         wait = min(wait, _MAX_BACKOFF_S)
-        print(f"       [graph] transient {why}; retry {attempt + 1}/{_MAX_RETRIES} "
-              f"in {wait:.0f}s", flush=True)
+        # Count throttles instead of printing a line per retry (which floods the
+        # single-line progress output); the run summary reports the total.
+        GraphMailer.throttled += 1
         time.sleep(wait)

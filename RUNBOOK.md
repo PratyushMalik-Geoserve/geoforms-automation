@@ -342,31 +342,56 @@ unreachable (port shows the CSV name instead of hanging on the lookup).
 
 ### 6.2 Dry run vs real send — and the state file
 - A run **sends and writes `state/<vessel>.json` only when you pass `--send`.**
-  Anything else is a **dry run**: it writes the preview `.eml` + `.json` to
-  `output/` (and refreshes `state/ports_cache.json`), but **emails nothing and
-  saves no vessel state**.
+  Anything else is a **dry run**: it emails nothing and saves no vessel state
+  (it still refreshes `state/ports_cache.json`).
+- **Artifacts are always written**, both dry-run and send, into per-type folders
+  `output\<vessel>\{eml,code,json,source}\` — so every processed form has its
+  exact `.eml`, encrypted `.code.txt`, decoded `.json`, and raw `source\*.csv` on
+  disk even if the send later errors. (`json` presence = a form was built; on a
+  `--send` run that means it was sent — see 6.13 to rebuild state from it.)
 - So *if there's no `state/<vessel>.json` after a "test send", it was a dry run.*
-  Check your inbox — if only `output\<vessel>\*.eml` was written and nothing
-  arrived, you forgot `--send`. (`run` also never writes state, by design.)
+  Check your inbox — if nothing arrived, you forgot `--send`. (`run` also never
+  writes state, by design.)
+- **State is saved INCREMENTALLY** — the moment each send succeeds (atomic write +
+  `.bak`), and the file is created up front. A crash / Ctrl-C / throttle-abort in
+  the middle of a vessel **cannot lose or re-send** the reports already sent; the
+  next run resumes from exactly where it stopped. (Before this fix, state saved
+  only at the end, so an interruption discarded the whole vessel's progress and
+  the next run re-sent it — the cause of the earlier duplicates.)
 - State path is `<repo>\state\<vessel>.json`, fixed regardless of where you run
   from. **Delete it to reset** the sent-list + watermark.
 
 ### 6.3 The flags that bound a run
 | Flag | Meaning |
 |---|---|
-| `--fetch` | download fresh data first (poll pulls a window ≥ `hold_days`+7 back, or back to `--since`) |
+| `--fetch` | download fresh data first (poll pulls a window ≥ `hold_days`+7 back, or bounded by `--since`/`--until`) |
 | `--fresh` | with `--fetch`, re-download instead of reusing cached CSVs |
-| `--since YYYY-MM-DD` | process reports whose **local (event) date** ≥ this; also pulls the fetch window back to here. The manual-backfill lower bound. |
-| `--limit N` | cap the **performance reports** (noon/arrival/departure) to N this run — **`--limit 0` = none, i.e. bunker reports only**. Bunkers are a separate pass and are never limited by this. No `--until`; use `--limit` to cap a batch. |
+| `--since YYYY-MM-DD` | process reports whose **local (event) date** ≥ this; also sets the fetch window start (minus a `hold_days` completeness buffer). The manual-backfill lower bound. |
+| `--until YYYY-MM-DD` | process reports whose **local (event) date** ≤ this; also **caps** the fetch window at `until`+buffer instead of pulling up to today. The manual-backfill upper bound — see 6.6. |
+| `--limit N` | cap the **performance reports** (noon/arrival/departure) to N this run — **`--limit 0` = none, i.e. bunker reports only**. Bunkers are a separate pass and are never limited by this. |
+| `--verbose` / `-v` | print full per-report detail. **Default** shows a compact live progress line + per-vessel and grand-total summaries (see 6.4). |
 | `--dry-run` | build + write artifacts, send nothing, don't touch state |
-| `--send` | actually email **and** persist state |
+| `--send` | actually email **and** persist state (incrementally) |
 
 ### 6.4 Reading the result
-Each report prints one of:
+**Default (summary) mode** — for a big backfill you don't want thousands of lines
+scrolling past. You get:
+- a **live progress line** per vessel that overwrites itself:
+  `eagle_hanover  212/338  sent=210 done=211 held=1 blocked=0 fail=1 left=126`;
+- a **per-vessel summary** line when each vessel finishes;
+- a **GRAND TOTAL** block at the end: `completed` (passed the complete-gate),
+  `sent`, `held`, `blocked` (stuck), `failed` (send error), and — if a vessel
+  aborted — `not processed`.
+
+Add **`--verbose`** to get the old per-report detail instead, each printed as:
 - **`[OK ]`** — built and (with `--send`) emailed to forms@geoserves.com; Id recorded.
 - **`[HELD]`** — window not complete yet (see 6.10). **Not an error**; re-checks and auto-sends on a later run.
 - **`[STUCK]`** — still incomplete after `hold_days` (21); never auto-sent, an analyst alert is emailed.
-- **`[FAIL]`** — an error (the message says what).
+- **`[FAIL]`** — a send/build error (the message says what). Summary mode still surfaces these.
+
+A vessel stops early with **`[ABORT]`** only after 8 consecutive send failures
+(something systemic — auth, or sustained throttling that outlived the retries);
+state is saved, so a re-run resumes cleanly.
 
 ### 6.5 Scenario A — Fresh start (new deployment / new vessel)
 Nothing ingested yet; begin tracking from now and send going forward.
@@ -392,6 +417,20 @@ python -m geoforms poll --vessel eagle_passos --since 2026-06-29 --limit 10 --se
 - Re-run with the same/adjusted `--since --limit` to continue — sent Ids are
   skipped. Because the range is settled, everything should be `[OK]`; a trailing
   `[HELD]` just means the last berth call hasn't closed yet.
+
+**Bounded range with `--until`** — send only a specific window (e.g. December
+2025) *without* fetching everything up to today:
+```powershell
+python -m geoforms poll --vessel all --since 2025-12-01 --until 2025-12-31 --fetch --fresh --send
+```
+- The **send range** is `[since, until]` on the local date.
+- With `--fetch`, the **fetch window** is padded to `[since−buffer, until+buffer]`
+  (buffer = `hold_days`), so December sends pull only ~**Nov→Jan**, not Nov→today.
+  The buffer gives completeness the predecessor before `since` and the closing
+  Departure after `until`.
+- Already-sent Ids are still skipped, so overlapping ranges are safe — `--until`
+  just avoids *processing then discarding* thousands of out-of-range reports.
+- `fetch` alone also takes `--since/--until` for a pure ranged data pull.
 
 ### 6.7 Scenario C — Resuming mid-stream (manual ingestion done up to a known report)
 You've already ingested up to a specific report (e.g. the **28 Jun noon**) and
@@ -475,10 +514,40 @@ object — check the event table), `source\*.csv` (the raw rows used).
 
 ### 6.12 Gotchas
 - **`--send` is mandatory to actually email.** No `--send` = safe dry run.
-- **Never re-send an ingested report Id** — seed it into `sent_ids` (6.7).
+- **Never re-send an ingested report Id** — seed it into `sent_ids` (6.7 / 6.13).
 - **Clear `RECIPIENT_OVERRIDE`** for production; it overrides forms@geoserves.com.
 - **Ports** show the CSV fallback name until the `SQL_*` creds work / while
   `GEOFORMS_SKIP_PORT_DB=1` is set.
+- **A 503 from Graph does not mean the mail failed to send** — `sendMail` can
+  deliver and still return 503 under throttling. The sender retries transient
+  errors, so you rarely see one; if a send ultimately fails, its Id is *not*
+  recorded (so it may re-send once next run — acceptable, and far better than
+  dropping it).
+
+### 6.13 Throttling, retries, and rebuilding a lost state file
+**Rate-limit & retries (large backfills).** Microsoft Graph throttles `sendMail`
+(≈30/min per mailbox, plus burst 429/503). The sender handles this automatically:
+it spaces sends and retries transient errors with backoff. Tune via `.env` if
+needed:
+| env var | default | meaning |
+|---|---|---|
+| `GRAPH_SEND_MIN_INTERVAL_S` | `2.0` | minimum seconds between sends |
+| `GRAPH_SEND_RETRIES` | `6` | retry attempts on 429/500/502/503/504/network |
+| `GRAPH_SEND_MAX_BACKOFF_S` | `120` | cap on the per-retry wait |
+
+A ~3,000-email backfill at 2 s/send takes ≈1.5–2 h — let it run; the live
+progress line (6.4) shows where it is.
+
+**Rebuild a state file from the output folder.** If a run sent forms but the
+state file is missing (e.g. an old crash before incremental saving existed), you
+can reconstruct `sent_ids` from `output\<vessel>\json\` — every sent form left a
+`.json`. Match each json's stem back to its report Id and write the state, so
+those forms are never re-sent. (This is a one-off recovery — with incremental
+saving, state can no longer be lost this way.) Ask the maintainer for the
+reconstruction snippet, or see the pattern: for each `is_report` row compute
+`"{report_key}_{LocalTime:%Y-%m-%dT%H%M}_{EventType}"`; if that `.json` exists,
+add `row["Id"]` to `sent_ids`. Bunkers are tracked by `last_bdn_time`, not
+`sent_ids`.
 
 ---
 
@@ -491,8 +560,14 @@ python -m geoforms explain --vessel eagle_passos --report noon --date 2026-07-13
 # Preview ALL new reports since the last run — build + write .eml, send nothing
 python -m geoforms poll --vessel eagle_passos --fetch --fresh --dry-run
 
-# Send for real (and persist state) — recipient comes from the form
+# Send for real (and persist state) — compact summary output; recipient from the form
 python -m geoforms poll --vessel eagle_passos --fetch --fresh --send
+
+# Same, with full per-report detail
+python -m geoforms poll --vessel eagle_passos --fetch --fresh --send --verbose
+
+# Bounded backfill — send only December, fetch only ~Nov..Jan (not up to today)
+python -m geoforms poll --vessel all --since 2025-12-01 --until 2025-12-31 --fetch --fresh --send
 
 # Decode any code back to JSON (compare pipeline vs. a real browser submission)
 python -m geoforms decode output\eagle_passos\code\noon_2026-07-13T1200_NoonPort.code.txt

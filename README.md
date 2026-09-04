@@ -80,7 +80,7 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1
 
 # 3. First run — a DRY RUN (builds everything, writes a .eml, sends nothing)
 python -m geoforms run --vessel eagle_passos --report noon --date 2026-07-13 --dry-run
-#    Inspect output\eagle_passos\noon_2026-07-13.eml (+ .code.txt, .json)
+#    Inspect output\eagle_passos\eml\noon_2026-07-13*.eml (+ code\, json\, source\)
 
 # 4. When happy, send for real (needs Graph configured, DRY_RUN=false or --send)
 python -m geoforms run --vessel eagle_passos --report noon --send
@@ -91,18 +91,30 @@ python -m geoforms run --vessel eagle_passos --report noon --send
 ```powershell
 python -m geoforms list                                   # vessels & reports
 python -m geoforms explain --vessel eagle_passos --report noon --date 2026-07-13   # field-by-field mapping trace
-python -m geoforms fetch --vessel eagle_passos            # download today's window
-python -m geoforms run --vessel eagle_passos --report noon --fetch --dry-run
-python -m geoforms run --vessel all --report all --send   # every vessel & report, live
-python -m geoforms decode output\eagle_passos\noon_2026-07-13.code.txt
+python -m geoforms fetch  --vessel eagle_passos --since 2025-12-01 --until 2025-12-31   # ranged data pull
+python -m geoforms poll   --vessel all --fetch --fresh --dry-run   # preview every new report
+python -m geoforms poll   --vessel all --fetch --fresh --send      # go live (compact summary output)
+python -m geoforms poll   --vessel all --since 2025-12-01 --until 2025-12-31 --fetch --fresh --send  # bounded backfill
+python -m geoforms decode output\eagle_passos\code\noon_2026-07-13T1200_NoonPort.code.txt
 ```
+
+**`poll` is the real entry point** (see RUNBOOK §6) — it processes every new
+report, applies complete-or-hold, dedupes against `state/<vessel>.json`, and
+persists state **incrementally** (each send is recorded the instant it succeeds,
+so a crash/interruption never loses or re-sends work). Sends are rate-limited and
+retried on transient Graph throttling (429/503). Its flags: `--fetch`, `--fresh`,
+`--since`/`--until` (bound the send range; with `--fetch` also bound the fetch
+window), `--limit N` (cap performance reports; `0` = bunkers only), `--verbose`
+(per-report detail; default is a live progress line + per-vessel/grand-total
+summary), `--dry-run` / `--send`. Artifacts (`.eml`, `.code.txt`, `.json`,
+`source\*.csv`) are always written under `output\<vessel>\{eml,code,json,source}\`.
 
 `explain` is your mapping-verification tool: it prints, per field, the source
 column → raw value → transform → final value (see RUNBOOK Part C).
 
-`run` flags: `--vessel <key|all>`, `--report <noon|arrival|departure|bunker|all>`,
-`--date <YYYY-MM-DD|today|yesterday>`, `--fetch` (pull fresh data first),
-`--fresh` (ignore cached CSVs), `--dry-run` / `--send`.
+`run` is for **debugging one build only** (no state): `--vessel <key|all>`,
+`--report <noon|arrival|departure|bunker|all>`, `--date <YYYY-MM-DD|today|
+yesterday>`, `--fetch`, `--fresh`, `--dry-run` / `--send`.
 
 Dry run vs. send is controlled by (in order) `--dry-run`/`--send` → `DRY_RUN` in
 `.env` → `runtime.dry_run` in settings. **Default is dry run** — nothing is sent
@@ -176,6 +188,12 @@ code diverge from the form's CryptoJS, it fails.
 - ✅ Fetch, selection, mapping engine, transforms, form-object build, AES code
   generation (CryptoJS-verified), e-mail body/.eml, Graph sender, CLI, multi-vessel,
   dry-run/live, tests — all working end-to-end on the sample data.
+- ✅ **Send hardening** (production-scale backfills): Graph 429/503 retry + backoff
+  + rate-limit; **incremental, atomic state** (per-send `sent_ids`, crash-safe — no
+  lost work, no duplicate re-sends); artifacts always written before sending;
+  bounded backfill (`--since/--until`, fetch capped at the range + buffer); compact
+  summary output by default (`--verbose` for detail); unique bunker artifact names.
+  Completeness gaps are measured in UTC (correct across at-sea clock changes).
 - 📋 **Coverage** (see [FIELD_CHECKLIST.md](FIELD_CHECKLIST.md), regenerate with
   `python tools/field_checklist.py`): Noon 65/115 fields mapped, Arrival 61/109,
   Departure 53/93 (+ auto metadata/master + table builders). The remaining

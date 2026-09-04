@@ -139,27 +139,36 @@ def _export_source(settings: Settings, vessel_key: str, stem: str, rows: list[di
     return str(path)
 
 
-def _bunkering_masses(store: Datastore) -> list[dict]:
-    """Fuel MASS lifted per grade, from the logabstractentries `Bunkering` event
-    rows (columns prefixed `Bunkering*`), split into heavy (HFO) / light (MDO-MGO)
-    / bio. Returns [{"type": grade, "category": ..., "mass_kg": float}]."""
+def _row_bunker_masses(ev_row: dict | None) -> list[dict]:
+    """Fuel MASS lifted per grade for ONE `Bunkering` event row (heavy=HFO,
+    light=MDO-MGO, bio). Returns [{"type": grade, "category": ..., "mass_kg": ...}]."""
     from .transforms import _to_float
+    out: list[dict] = []
+    if not ev_row:
+        return out
+    for type_col, mass_col, cat in (
+        ("BunkeringHfoType", "BunkeringHfoMass", "heavy"),
+        ("BunkeringMdoMgoType", "BunkeringMdoMgoMass", "light"),
+        (None, "BunkeringBioFuelMass", "bio"),
+    ):
+        kg = _to_float(ev_row.get(mass_col))
+        if not kg:
+            continue
+        out.append({"type": (str(ev_row.get(type_col) or "").strip() if type_col else ""),
+                    "category": cat, "mass_kg": kg})
+    return out
+
+
+def _bunkering_masses(store: Datastore) -> list[dict]:
+    """Fuel masses across ALL `Bunkering` events (kept for callers that want the
+    whole list; the per-bunkering report uses `_row_bunker_masses` for the matched
+    event only, so a repeated grade isn't matched to the wrong port's mass)."""
     out: list[dict] = []
     if not store.has("logabstractentries"):
         return out
     for r in store.rows("logabstractentries"):
-        if r.get("EventType") != "Bunkering":
-            continue
-        for type_col, mass_col, cat in (
-            ("BunkeringHfoType", "BunkeringHfoMass", "heavy"),
-            ("BunkeringMdoMgoType", "BunkeringMdoMgoMass", "light"),
-            (None, "BunkeringBioFuelMass", "bio"),
-        ):
-            kg = _to_float(r.get(mass_col))
-            if not kg:
-                continue
-            out.append({"type": (str(r.get(type_col) or "").strip() if type_col else ""),
-                        "category": cat, "mass_kg": kg})
+        if r.get("EventType") == "Bunkering":
+            out += _row_bunker_masses(r)
     return out
 
 
@@ -243,13 +252,32 @@ _BUNKER_STR_FIELDS = {"bargename": "BargeName", "Supplier": "SupplierName"}
 
 
 def _match_bunkering_event(fuels_row: dict, bunker_events: list[dict]) -> dict | None:
-    """The logabstract `Bunkering` event for this BDN grade (matched on fuel type).
-    It carries the report's LOCAL time (LocalTime), the lifted mass, and the
-    BunkeringDetails. The fuels extract's BdnDateTime is UTC, so it is NOT used."""
+    """The logabstract `Bunkering` event for this BDN: the event whose UTC time is
+    closest to the BDN's `BdnDateTime` (the same physical bunkering), preferring one
+    whose fuel type also matches. It carries the report's LOCAL time, the lifted
+    mass, and the BunkeringDetails.
+
+    Matching on fuel type ALONE (the old behaviour) is wrong when a vessel lifts the
+    same grade at several ports over the year — every RMD80 BDN then collapsed onto
+    the first RMD80 event, giving the wrong report time and mass."""
+    from .transforms import _parse_dt
     tk = str(fuels_row.get("TypeKey") or "").strip()
-    for ev in bunker_events:
-        if tk and tk in (str(ev.get("BunkeringHfoType") or "").strip(),
-                         str(ev.get("BunkeringMdoMgoType") or "").strip()):
+    bdn = _parse_dt(fuels_row.get("BdnDateTime"))
+
+    def evt_utc(ev):
+        return _parse_dt(ev.get("UniversalTimeCoordinated")) or _parse_dt(ev.get("LocalTime"))
+
+    def type_ok(ev):
+        return tk and tk in (str(ev.get("BunkeringHfoType") or "").strip(),
+                             str(ev.get("BunkeringMdoMgoType") or "").strip())
+
+    if bdn is not None:
+        timed = [ev for ev in bunker_events if evt_utc(ev) is not None]
+        pool = [ev for ev in timed if type_ok(ev)] or timed
+        if pool:
+            return min(pool, key=lambda ev: abs((evt_utc(ev) - bdn).total_seconds()))
+    for ev in bunker_events:               # no BDN time -> fall back to type match
+        if type_ok(ev):
             return ev
     return None
 
@@ -540,7 +568,6 @@ def run_new_reports(
     # is UTC, so it is only the watermark, never the reported time).
     if store.has("fuels") and not aborted:
         from .transforms import iso_datetime_from_local_utc
-        masses = _bunkering_masses(store)
         bunker_events = [r for r in store.rows("logabstractentries")
                          if r.get("EventType") == "Bunkering"]
         fuels = [r for r in store.rows("fuels") if str(r.get("BdnDateTime", ""))]
@@ -548,31 +575,38 @@ def run_new_reports(
                           if not st.last_bdn_time or str(r.get("BdnDateTime", "")) > st.last_bdn_time),
                          key=lambda r: str(r.get("BdnDateTime", "")))
         if new_bdn:
+            from itertools import groupby
             bmap = load_mapping(REPORT_MAPPINGS["bunker"])
             bspec = load_formspec(str(vessel.form_html), bmap.form_id)
             fuel_types = vessel.raw.get("bunker_fuel_types") or {}
-            for fr in new_bdn:
-                ev = _match_bunkering_event(fr, bunker_events)
+            # ONE report per bunkering: every fuel grade delivered at the same time
+            # (all `fuels` rows sharing a BdnDateTime — e.g. RME180 + DMA on one
+            # BDN) goes into a SINGLE form's gsfueltypeandquantity table, not a
+            # separate email per grade. new_bdn is sorted by BdnDateTime, so
+            # groupby yields one group per bunkering.
+            for bdn_time, grp in groupby(new_bdn, key=lambda r: str(r.get("BdnDateTime", ""))):
+                frs = list(grp)
+                head = frs[0]
+                ev = _match_bunkering_event(head, bunker_events)
                 reporttime = iso_datetime_from_local_utc(
                     [ev.get("LocalTime"), ev.get("UniversalTimeCoordinated")]) if ev else None
-                fuel_rows, bio_rows = _bunker_tables([fr], masses, fuel_types)
-                overrides = {"bdnbiofuel": bio_rows, "port": _bdn_port(fr)}
+                # masses from THIS bunkering's event only (not the global list), so a
+                # grade lifted at several ports gets its own port's quantity.
+                fuel_rows, bio_rows = _bunker_tables(frs, _row_bunker_masses(ev), fuel_types)
+                overrides = {"bdnbiofuel": bio_rows, "port": _bdn_port(head)}
                 if reporttime:
                     overrides["reporttime"] = reporttime
                 overrides.update(_bunker_details(store, ev))
-                key_time = reporttime or str(fr.get("BdnDateTime", ""))
-                # One BDN can carry several fuel grades (separate `fuels` rows with
-                # the same BdnDateTime); tag the stem with the grade/BDN so their
-                # artifacts don't overwrite each other on disk.
-                disc = "".join(ch for ch in str(fr.get("TypeKey") or fr.get("BdnNumber")
-                               or fr.get("Id") or "") if ch.isalnum())
-                stem = ("bunker_" + key_time[:16].replace(":", "").replace(" ", "T")
-                        + (f"_{disc}" if disc else ""))
-                src = [fr] + ([ev] if ev is not None else [])
+                key_time = reporttime or bdn_time
+                stem = "bunker_" + key_time[:16].replace(":", "").replace(" ", "T")
+                src = frs + ([ev] if ev is not None else [])
+                bdns = ", ".join(sorted({str(f.get("BdnNumber", "")) for f in frs if f.get("BdnNumber")}))
+                grades = "+".join(str(f.get("TypeKey", "")) for f in frs)
+                grp_bdn_max = max(str(f.get("BdnDateTime", "")) for f in frs)
                 try:
-                    res = _deliver(vessel, settings, "bunker", fr, store, bspec, bmap, dry_run,
+                    res = _deliver(vessel, settings, "bunker", head, store, bspec, bmap, dry_run,
                                    stem=stem,
-                                   message=f"Bunker {fr.get('TypeKey', '')} {fr.get('BdnNumber', '')} @ {key_time[:16]}",
+                                   message=f"Bunker {bdns} [{grades}] @ {key_time[:16]}",
                                    fuel_rows=fuel_rows, source_rows=src, form_overrides=overrides,
                                    mailer=mailer)
                 except Exception as e:
@@ -581,12 +615,12 @@ def run_new_reports(
                 cnt["completed"] += 1
                 if res.ok:
                     if res.sent and not dry_run:
-                        # INCREMENTAL: advance the bunker watermark per send.
-                        st.last_bdn_time = max(st.last_bdn_time or "", str(fr.get("BdnDateTime", "")))
+                        # INCREMENTAL: advance the bunker watermark past this bunkering.
+                        st.last_bdn_time = max(st.last_bdn_time or "", grp_bdn_max)
                         save_state(vessel_key, st)
                         cnt["sent"] += 1
                     elif dry_run:
-                        st.last_bdn_time = max(st.last_bdn_time or "", str(fr.get("BdnDateTime", "")))
+                        st.last_bdn_time = max(st.last_bdn_time or "", grp_bdn_max)
                 else:
                     cnt["failed"] += 1
                 if verbose:

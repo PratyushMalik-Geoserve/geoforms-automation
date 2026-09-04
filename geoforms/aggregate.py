@@ -526,6 +526,38 @@ def aggregate_report(report_row: dict, all_rows: list[dict],
         for s, e, _ in cargo_slices:
             bounds.update((s, e))
         ordered = sorted(bounds)
+
+        # Consumption is reported cumulatively per row (each row covers the gap back
+        # to the previous row), so attributing a whole row to the single segment that
+        # holds its timestamp starved the intervening events (idle / loading / ...).
+        # Build the per-row coverage intervals once, then PRORATE each row's
+        # consumption across the segments its interval overlaps, by time fraction.
+        cover: list = []
+        prev_t = cov_start
+        for r in window:
+            t = _local_dt(r)
+            if t is None:
+                continue
+            cover.append((prev_t, t, _row_uses(r, fuel_spec)))
+            prev_t = t
+
+        def _prorated(a: datetime, b: datetime) -> dict:
+            acc: dict[str, dict[str, float]] = {}
+            for s, e, uses in cover:
+                dur = (e - s).total_seconds()
+                if dur > 0:
+                    ov = (min(e, b) - max(s, a)).total_seconds()
+                    frac = ov / dur if ov > 0 else 0.0
+                else:
+                    frac = 1.0 if a < e <= b else 0.0   # zero-duration row: point in (a, b]
+                if frac <= 0:
+                    continue
+                for ftype, u in uses.items():
+                    for use, mt in u.items():
+                        d = acc.setdefault(ftype, {})
+                        d[use] = round(d.get(use, 0.0) + mt * frac, 3)
+            return acc
+
         for a, b in zip(ordered, ordered[1:]):
             if b <= a:
                 continue
@@ -550,14 +582,7 @@ def aggregate_report(report_row: dict, all_rows: list[dict],
                 obs_distance=(((_num(ev_row, "DistanceOverGround") or 0) / 1852.0) or None) if ev_row else None,
                 duration_h=round((b - a).total_seconds() / 3600.0, 2),
             )
-            acc: dict[str, dict[str, float]] = {}
-            for r in window:
-                rt = _local_dt(r)
-                if rt is not None and a < rt <= b:
-                    for ftype, uses in _row_uses(r, fuel_spec).items():
-                        for use, mt in uses.items():
-                            d = acc.setdefault(ftype, {})
-                            d[use] = round(d.get(use, 0.0) + mt, 3)
+            acc = _prorated(a, b)
             # One fuel row PER fuel type, each with its ROB start/end (the
             # logabstract ROB readings at the event's boundaries, kg -> MT) — shown
             # even when that fuel wasn't consumed during the event.
@@ -605,6 +630,35 @@ def _fmt_dt(dt: datetime | None, off: int) -> str | None:
     return dt.strftime("%Y-%m-%dT%H:%M:%S") + T._offset_str(off) if dt else None
 
 
+def _consumption_fields(uses: dict, consumption: float | None,
+                        rob_start: float | None = None, rob_end: float | None = None,
+                        with_adj: bool = False) -> dict:
+    """The Consumption section (Main / Aux / Total / Adj), computed exactly as the
+    receiving form does — so the WHOLE consumption lands in Total instead of leaking
+    into Adj when the form doesn't recompute on load:
+        Main  = propulsion + maneuver
+        Aux   = Total - Main   (everything that isn't main engine)
+        Total = Main + Aux     (the full reported consumption)
+        Adj   = ROB Start - ROB End - Total   (reconciliation vs the ROB drop)
+    Adj is only meaningful where ROB Start/End are real boundary readings (the
+    report-level bunker table); pass with_adj=False for event rows, whose ROB
+    readings are coarse (carried-forward) and would make Adj misleading."""
+    out: dict = {}
+    total = round(consumption or 0.0, 3)
+    main = round((uses.get("propulsion") or 0.0) + (uses.get("maneuver") or 0.0), 3)
+    aux = round(total - main, 3)
+    if main:
+        out["mainEngineConsumption"] = _fmt(main)
+    if aux:
+        out["auxEngineConsumption"] = _fmt(aux)
+    if total:
+        out["consumption"] = _fmt(total)
+    if with_adj and rob_start is not None and rob_end is not None:
+        adj = round(rob_start - rob_end - total, 3)
+        out["adjustment"] = _fmt(0.0 if abs(adj) < 0.005 else adj)
+    return out
+
+
 def _bunker_rows(agg: ReportAggregate) -> list[dict]:
     rows = []
     for f in agg.fuels:
@@ -616,12 +670,7 @@ def _bunker_rows(agg: ReportAggregate) -> list[dict]:
         for use, v in f.uses.items():
             if v:
                 row[use] = _fmt(v)
-        if f.uses.get("propulsion"):
-            row["mainEngineConsumption"] = _fmt(f.uses["propulsion"])
-        if f.uses.get("generator"):
-            row["auxEngineConsumption"] = _fmt(f.uses["generator"])
-        if f.consumption:
-            row["consumption"] = _fmt(f.consumption)
+        row.update(_consumption_fields(f.uses, f.consumption, f.rob_start, f.rob_end, with_adj=True))
         rows.append(row)
     return rows
 
@@ -655,8 +704,7 @@ def _event_rows(agg: ReportAggregate, at_sea: bool) -> list[dict]:
             for use, v in f.uses.items():
                 if v:
                     fr[use] = _fmt(v)
-            if f.consumption:
-                fr["consumption"] = _fmt(f.consumption)
+            fr.update(_consumption_fields(f.uses, f.consumption, with_adj=False))
             if len(fr) > 1:
                 sub.append(fr)
         if sub:

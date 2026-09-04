@@ -12,6 +12,7 @@ variables (loaded from .env):
 from __future__ import annotations
 
 import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,6 +21,16 @@ import requests
 
 GRAPH = "https://graph.microsoft.com/v1.0"
 SCOPE = ["https://graph.microsoft.com/.default"]
+
+# Microsoft Graph throttles sendMail hard (~30 msg/min per mailbox, plus burst
+# "service protection" that returns 429/503). A high-volume backfill trips it, so
+# we (a) space sends out and (b) retry transient failures with backoff instead of
+# treating them as hard failures (which previously aborted a whole vessel run and,
+# because a 503 can still deliver the mail, caused duplicate re-sends next run).
+_RETRY_STATUSES = {429, 500, 502, 503, 504}
+_MAX_RETRIES = int(os.environ.get("GRAPH_SEND_RETRIES", "6"))
+_MIN_SEND_INTERVAL_S = float(os.environ.get("GRAPH_SEND_MIN_INTERVAL_S", "2.0"))
+_MAX_BACKOFF_S = float(os.environ.get("GRAPH_SEND_MAX_BACKOFF_S", "120"))
 
 
 @dataclass
@@ -56,6 +67,9 @@ class GraphConfig:
 
 
 class GraphMailer:
+    # Shared across per-report instances so the rate limit holds for the whole run.
+    _last_send_monotonic: float = 0.0
+
     def __init__(self, cfg: GraphConfig):
         self.cfg = cfg
         authority = f"https://login.microsoftonline.com/{cfg.tenant_id}"
@@ -117,12 +131,55 @@ class GraphMailer:
             ]
 
         url = f"{GRAPH}/users/{self.cfg.sender}/sendMail"
-        resp = requests.post(
-            url,
-            headers={"Authorization": f"Bearer {self._token()}",
-                     "Content-Type": "application/json"},
-            json={"message": message, "saveToSentItems": save_to_sent},
-            timeout=60,
-        )
-        if resp.status_code not in (200, 202):
-            raise RuntimeError(f"Graph sendMail failed [{resp.status_code}]: {resp.text}")
+        headers = {"Authorization": f"Bearer {self._token()}",
+                   "Content-Type": "application/json"}
+        payload = {"message": message, "saveToSentItems": save_to_sent}
+
+        last_err = ""
+        for attempt in range(_MAX_RETRIES + 1):
+            self._throttle()
+            try:
+                resp = requests.post(url, headers=headers, json=payload, timeout=90)
+            except requests.RequestException as e:
+                GraphMailer._last_send_monotonic = time.monotonic()
+                last_err = f"network error: {e}"
+                if attempt < _MAX_RETRIES:
+                    self._sleep_backoff(None, attempt, last_err)
+                    continue
+                raise RuntimeError(f"Graph sendMail failed ({last_err})")
+            GraphMailer._last_send_monotonic = time.monotonic()
+            if resp.status_code in (200, 202):
+                return
+            last_err = f"[{resp.status_code}]: {resp.text[:200]}"
+            if resp.status_code in _RETRY_STATUSES and attempt < _MAX_RETRIES:
+                self._sleep_backoff(resp, attempt, last_err)
+                continue
+            raise RuntimeError(f"Graph sendMail failed {last_err}")
+        raise RuntimeError(f"Graph sendMail failed after {_MAX_RETRIES} retries {last_err}")
+
+    @staticmethod
+    def _throttle() -> None:
+        """Space consecutive sends by at least _MIN_SEND_INTERVAL_S (shared clock)."""
+        if _MIN_SEND_INTERVAL_S <= 0:
+            return
+        wait = _MIN_SEND_INTERVAL_S - (time.monotonic() - GraphMailer._last_send_monotonic)
+        if wait > 0:
+            time.sleep(wait)
+
+    @staticmethod
+    def _sleep_backoff(resp, attempt: int, why: str) -> None:
+        """Honour Retry-After if present, else exponential backoff (capped)."""
+        wait = None
+        if resp is not None:
+            ra = resp.headers.get("Retry-After")
+            if ra:
+                try:
+                    wait = float(ra)
+                except ValueError:
+                    wait = None
+        if wait is None:
+            wait = 2.0 ** attempt
+        wait = min(wait, _MAX_BACKOFF_S)
+        print(f"       [graph] transient {why}; retry {attempt + 1}/{_MAX_RETRIES} "
+              f"in {wait:.0f}s", flush=True)
+        time.sleep(wait)

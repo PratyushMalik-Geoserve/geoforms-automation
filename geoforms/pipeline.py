@@ -279,7 +279,7 @@ def _bunker_details(store: Datastore, event_row: dict | None) -> dict:
 
 def _deliver(vessel, settings, report, report_row, store, spec, mapping, dry_run,
              *, stem, message, extra_rows=None, source_rows=None, fuel_rows=None,
-             form_overrides=None) -> RunResult:
+             form_overrides=None, mailer=None) -> RunResult:
     build = build_form_object(spec, mapping, report_row, store, vessel, extra_rows=extra_rows)
     fo = build.form_object
     if fuel_rows and "gsfueltypeandquantity" in spec.fields:
@@ -304,13 +304,14 @@ def _deliver(vessel, settings, report, report_row, store, spec, mapping, dry_run
         d.mkdir(parents=True, exist_ok=True)
         return d / name
 
-    if dry_run:
-        p = _artifact("eml", f"{stem}.eml")
-        p.write_text(emailbody.build_eml(recipient, subject, content, as_html=as_html), encoding="utf-8")
-        result.artifacts["eml"] = str(p)
-        p = _artifact("code", f"{stem}.code.txt")
-        p.write_text(code, encoding="utf-8")
-        result.artifacts["code"] = str(p)
+    # Always persist the exact .eml and .code.txt — whether sending or dry-run — so
+    # every processed/sent form has its artifacts on disk for audit and re-decode.
+    p = _artifact("eml", f"{stem}.eml")
+    p.write_text(emailbody.build_eml(recipient, subject, content, as_html=as_html), encoding="utf-8")
+    result.artifacts["eml"] = str(p)
+    p = _artifact("code", f"{stem}.code.txt")
+    p.write_text(code, encoding="utf-8")
+    result.artifacts["code"] = str(p)
     if settings.runtime.get("write_debug_json", True):
         p = _artifact("json", f"{stem}.json")
         p.write_text(json.dumps(fo, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -322,14 +323,15 @@ def _deliver(vessel, settings, report, report_row, store, spec, mapping, dry_run
     source_copy_to = (env("SOURCE_COPY_TO", "") or settings.email.get("source_copy_to", "") or "").strip()
 
     if not dry_run:
-        from .graph_mailer import GraphConfig, GraphMailer
-        cfg = GraphConfig.from_env()
-        missing = cfg.validate()
-        if missing:
-            result.ok = False
-            result.message = f"Graph not configured; missing: {', '.join(missing)}"
-            return result
-        mailer = GraphMailer(cfg)
+        if mailer is None:
+            from .graph_mailer import GraphConfig, GraphMailer
+            cfg = GraphConfig.from_env()
+            missing = cfg.validate()
+            if missing:
+                result.ok = False
+                result.message = f"Graph not configured; missing: {', '.join(missing)}"
+                return result
+            mailer = GraphMailer(cfg)
         body = emailbody.content_to_html(content) if as_html else content
         mailer.send_mail(to=recipient, subject=subject, body=body,
                          body_type="HTML" if as_html else "Text")
@@ -366,6 +368,9 @@ def run_new_reports(
     backfill_hours: float = 24.0,
     limit: int | None = None,
     since: str | None = None,
+    until: str | None = None,
+    verbose: bool = False,
+    totals: dict | None = None,
 ) -> list[RunResult]:
     """Process EVERY new Geoforms report since the last watermark (point 7) —
     handles multiple reports/events arriving in one trigger. Persists a watermark
@@ -398,15 +403,19 @@ def run_new_reports(
     complete_gate = bool(settings.completeness.get("enabled", True))
     today = _date.today()
 
+    s_date = (_parse_dt(since).date() if since and _parse_dt(since) else None)
+    u_date = (_parse_dt(until).date() if until and _parse_dt(until) else None)
+
     if do_fetch:
-        # Fetch a bit WIDER than the hold window (by ReportingTime) so a report
-        # about to be flagged STUCK is still re-pulled; also honour --since.
-        start = today - timedelta(days=hold_days + 7)
-        if since:
-            s = _parse_dt(since)
-            if s is not None:
-                start = min(start, s.date())
-        fetch_vessel_data(vessel, settings, end=today, start=start, fresh=True)
+        # Fetch a bit WIDER than the SEND range on both sides (by hold_days) so the
+        # completeness check has the predecessor report before `since` and the
+        # closing Departure after `until`. With `until` set (a bounded backfill),
+        # cap the fetch at until+buffer instead of pulling everything up to today —
+        # e.g. sending December only fetches ~Nov..Jan, not Nov..today.
+        buf = timedelta(days=hold_days)
+        fetch_end = min(today, (u_date + buf)) if u_date else today
+        fetch_start = (s_date - buf) if s_date else (today - timedelta(days=hold_days + 7))
+        fetch_vessel_data(vessel, settings, end=fetch_end, start=fetch_start, fresh=True)
 
     data_dir = settings.path("data_dir") / vessel.key
     if not data_dir.exists():
@@ -431,10 +440,10 @@ def run_new_reports(
     sent = set(st.sent_ids)
     candidates = [r for r in sort_timeline(all_rows)
                   if C.is_report(r.get("EventType", "")) and str(r.get("Id")) not in sent]
-    if since:
-        s = _parse_dt(since)
-        if s is not None:
-            candidates = [r for r in candidates if localdate(r) >= s.date()]
+    if s_date is not None:
+        candidates = [r for r in candidates if localdate(r) >= s_date]
+    if u_date is not None:
+        candidates = [r for r in candidates if localdate(r) <= u_date]
     if limit is not None:
         candidates = candidates[:limit]   # --limit 0 -> no performance reports (bunkers only)
 
@@ -446,42 +455,90 @@ def run_new_reports(
             _sm[rkey] = (load_formspec(str(vessel.form_html), m.form_id), m)
         return _sm[rkey]
 
+    # One mailer for the whole vessel run: shares the token and the send-rate clock,
+    # and lets us validate Graph config once up front.
+    mailer = None
+    if not dry_run:
+        from .graph_mailer import GraphConfig, GraphMailer
+        cfg = GraphConfig.from_env()
+        missing = cfg.validate()
+        if missing:
+            return [RunResult(False, vessel.key, "-", "-",
+                              f"Graph not configured; missing: {', '.join(missing)}")]
+        mailer = GraphMailer(cfg)
+        save_state(vessel_key, st)   # create the state file up front (survives a crash)
+
     results: list[RunResult] = []
     extra = [st.last_report] if st.last_report else []
     stuck: list[RunResult] = []
-    for r in candidates:
+    total = len(candidates)
+    cnt = {"completed": 0, "sent": 0, "held": 0, "blocked": 0, "failed": 0}
+    consecutive_fail = 0
+    aborted = False
+    processed = 0
+    max_fail = int(settings.runtime.get("max_consecutive_send_failures", 8))
+
+    for i, r in enumerate(candidates):
+        processed = i + 1
         rkey = C.report_key(r.get("EventType", "")) or "noon"
         lt = str(r.get("LocalTime", ""))[:16].replace(":", "").replace(" ", "T")
         stem = f"{rkey}_{lt}_{r.get('EventType','')}"
         complete, reason = report_completeness(r, timeline) if complete_gate else (True, "")
         age = (today - localdate(r)).days
         if complete:
+            cnt["completed"] += 1
             spec, mapping = spec_map(rkey)
             msg = f"{r.get('EventType')} @ {r.get('LocalTime','')[:16]}"
-            res = _deliver(vessel, settings, rkey, r, store, spec, mapping, dry_run,
-                           stem=stem, message=msg, extra_rows=extra,
-                           source_rows=_window_rows(store, r))
+            try:
+                res = _deliver(vessel, settings, rkey, r, store, spec, mapping, dry_run,
+                               stem=stem, message=msg, extra_rows=extra,
+                               source_rows=_window_rows(store, r), mailer=mailer)
+            except Exception as e:
+                res = RunResult(False, vessel.key, rkey, stem, f"send failed: {e}")
             results.append(res)
-            if res.ok and not dry_run:
-                st.sent_ids.append(str(r.get("Id")))
-                st.last_report = r
-                st.last_reporting_time = max(st.last_reporting_time or "", rt(r))
-                extra = [r]
+            if res.ok:
+                extra = [r]                       # proration continuity
+                consecutive_fail = 0
+                if res.sent and not dry_run:
+                    # INCREMENTAL: record each send the moment it succeeds, so a later
+                    # crash/kill never loses it and never re-sends it next run.
+                    st.sent_ids.append(str(r.get("Id")))
+                    st.last_report = r
+                    st.last_reporting_time = max(st.last_reporting_time or "", rt(r))
+                    save_state(vessel_key, st)
+                    cnt["sent"] += 1
+            else:
+                cnt["failed"] += 1
+                consecutive_fail += 1
         elif age > hold_days:
             res = RunResult(True, vessel.key, rkey, stem,
                             f"STUCK ({age}d old, still incomplete): {reason}", stuck=True)
-            results.append(res)
-            stuck.append(res)
+            results.append(res); stuck.append(res); cnt["blocked"] += 1
         else:
-            results.append(RunResult(True, vessel.key, rkey, stem,
-                                     f"HELD ({age}d, waiting for data): {reason}", held=True))
+            res = RunResult(True, vessel.key, rkey, stem,
+                            f"HELD ({age}d, waiting for data): {reason}", held=True)
+            results.append(res); cnt["held"] += 1
+
+        if verbose:
+            print_result(res)
+        else:
+            _progress_line(vessel.key, processed, total, cnt)
+
+        if consecutive_fail >= max_fail:
+            aborted = True
+            if not verbose:
+                print()   # end the in-place progress line
+            print(f"[ABORT] {vessel.key}: {consecutive_fail} consecutive send failures "
+                  f"— stopping this vessel. State saved; {total - processed} not processed. "
+                  f"Last error: {results[-1].message}", flush=True)
+            break
 
     # Bunker reports from new BDN rows (fuels.BdnDateTime watermark, point 4).
     # ONE report per BDN entry. BDN details (grade, density, sulphur, viscosity,
     # BDN no.) come from `fuels`; the quantity lifted (MT) and the report's LOCAL
     # time come from the matching logabstract `Bunkering` event (fuels.BdnDateTime
     # is UTC, so it is only the watermark, never the reported time).
-    if store.has("fuels"):
+    if store.has("fuels") and not aborted:
         from .transforms import iso_datetime_from_local_utc
         masses = _bunkering_masses(store)
         bunker_events = [r for r in store.rows("logabstractentries")
@@ -504,15 +561,36 @@ def run_new_reports(
                     overrides["reporttime"] = reporttime
                 overrides.update(_bunker_details(store, ev))
                 key_time = reporttime or str(fr.get("BdnDateTime", ""))
-                stem = "bunker_" + key_time[:16].replace(":", "").replace(" ", "T")
+                # One BDN can carry several fuel grades (separate `fuels` rows with
+                # the same BdnDateTime); tag the stem with the grade/BDN so their
+                # artifacts don't overwrite each other on disk.
+                disc = "".join(ch for ch in str(fr.get("TypeKey") or fr.get("BdnNumber")
+                               or fr.get("Id") or "") if ch.isalnum())
+                stem = ("bunker_" + key_time[:16].replace(":", "").replace(" ", "T")
+                        + (f"_{disc}" if disc else ""))
                 src = [fr] + ([ev] if ev is not None else [])
-                res = _deliver(vessel, settings, "bunker", fr, store, bspec, bmap, dry_run,
-                               stem=stem,
-                               message=f"Bunker {fr.get('TypeKey', '')} {fr.get('BdnNumber', '')} @ {key_time[:16]}",
-                               fuel_rows=fuel_rows, source_rows=src, form_overrides=overrides)
+                try:
+                    res = _deliver(vessel, settings, "bunker", fr, store, bspec, bmap, dry_run,
+                                   stem=stem,
+                                   message=f"Bunker {fr.get('TypeKey', '')} {fr.get('BdnNumber', '')} @ {key_time[:16]}",
+                                   fuel_rows=fuel_rows, source_rows=src, form_overrides=overrides,
+                                   mailer=mailer)
+                except Exception as e:
+                    res = RunResult(False, vessel.key, "bunker", stem, f"send failed: {e}")
                 results.append(res)
+                cnt["completed"] += 1
                 if res.ok:
-                    st.last_bdn_time = max(st.last_bdn_time or "", str(fr.get("BdnDateTime", "")))
+                    if res.sent and not dry_run:
+                        # INCREMENTAL: advance the bunker watermark per send.
+                        st.last_bdn_time = max(st.last_bdn_time or "", str(fr.get("BdnDateTime", "")))
+                        save_state(vessel_key, st)
+                        cnt["sent"] += 1
+                    elif dry_run:
+                        st.last_bdn_time = max(st.last_bdn_time or "", str(fr.get("BdnDateTime", "")))
+                else:
+                    cnt["failed"] += 1
+                if verbose:
+                    print_result(res)
 
     # Alert an analyst about reports stuck incomplete past the hold window
     # (never auto-sent — they'd permanently drop the missing events).
@@ -527,6 +605,16 @@ def run_new_reports(
     if not results:
         results.append(RunResult(True, vessel.key, "-", "-",
                                  "No new reports to send (all up to date)."))
+
+    remaining = (total - processed) if aborted else 0
+    _print_vessel_summary(vessel.key, cnt, remaining, aborted, dry_run)
+    if totals is not None:
+        for k in ("completed", "sent", "held", "blocked", "failed"):
+            totals[k] = totals.get(k, 0) + cnt[k]
+        totals["remaining"] = totals.get("remaining", 0) + remaining
+        totals["vessels"] = totals.get("vessels", 0) + 1
+        if aborted:
+            totals["aborted_vessels"] = totals.get("aborted_vessels", 0) + 1
     return results
 
 
@@ -565,6 +653,43 @@ def _alert_stuck(vessel, settings, stuck: list[RunResult], dry_run: bool) -> Non
                 body=body, body_type="Text")
     except Exception as e:
         print(f"        (alert email failed: {e})")
+
+
+def _progress_line(vessel: str, done: int, total: int, cnt: dict) -> None:
+    """Single in-place status line (overwrites itself) so a long run stays inside
+    one terminal line instead of scrolling thousands away."""
+    rem = max(total - done, 0)
+    print(f"\r  {vessel:<20} {done:>5}/{total:<5}  sent={cnt['sent']:<5} "
+          f"done={cnt['completed']:<5} held={cnt['held']:<4} blocked={cnt['blocked']:<4} "
+          f"fail={cnt['failed']:<4} left={rem:<5}",
+          end="", flush=True)
+
+
+def _print_vessel_summary(vessel: str, cnt: dict, remaining: int, aborted: bool,
+                          dry_run: bool) -> None:
+    verb = "built (dry-run)" if dry_run else "SENT"
+    tag = "  [ABORTED]" if aborted else ""
+    print(f"\n  {vessel:<20} => {verb} {cnt['sent'] if not dry_run else cnt['completed']:<5} "
+          f"| completed {cnt['completed']:<5} | held {cnt['held']:<4} "
+          f"| blocked {cnt['blocked']:<4} | failed {cnt['failed']:<4}"
+          + (f" | not-processed {remaining}" if remaining else "") + tag, flush=True)
+
+
+def print_grand_total(totals: dict, dry_run: bool) -> None:
+    n = totals.get("vessels", 0)
+    line = "=" * 64
+    print(f"\n{line}")
+    print(f" GRAND TOTAL over {n} vessel(s){'  (DRY-RUN — nothing emailed)' if dry_run else ''}")
+    print(f"{line}")
+    print(f"   completed (passed complete-gate) : {totals.get('completed', 0)}")
+    print(f"   {'would send' if dry_run else 'SENT via Graph':<32}: {totals.get('sent', 0)}")
+    print(f"   held (waiting for late data)      : {totals.get('held', 0)}")
+    print(f"   blocked (stuck, incomplete)       : {totals.get('blocked', 0)}")
+    print(f"   failed (send error)               : {totals.get('failed', 0)}")
+    if totals.get("remaining"):
+        print(f"   NOT processed (aborted vessels)   : {totals['remaining']}"
+              f"  across {totals.get('aborted_vessels', 0)} vessel(s)")
+    print(f"{line}", flush=True)
 
 
 def print_result(r: RunResult) -> None:

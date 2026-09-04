@@ -63,26 +63,38 @@ def cmd_run(args) -> int:
 def cmd_poll(args) -> int:
     """Process EVERY new report since the last run (the trigger entry point).
     Handles multiple reports/events arriving in one update; persists a watermark."""
-    from .pipeline import print_result, run_new_reports
+    from .pipeline import print_grand_total, run_new_reports
 
     settings = load_settings()
     dry_run = False if args.send else (True if args.dry_run else None)
+    verbose = getattr(args, "verbose", False)
+    vessels = _vessels_for(args.vessel)
+    totals: dict = {}
     failures = 0
-    for vkey in _vessels_for(args.vessel):
+    for i, vkey in enumerate(vessels, 1):
+        print(f"\n[{i}/{len(vessels)}] {vkey} ...", flush=True)
         try:
             results = run_new_reports(
                 vkey, do_fetch=args.fetch, fresh=args.fresh, dry_run=dry_run,
                 settings=settings, backfill_hours=args.backfill_hours, limit=args.limit,
-                since=args.since,
+                since=args.since, until=args.until, verbose=verbose, totals=totals,
             )
             for r in results:
-                print_result(r)
-                failures += 1 if (r.stuck or not r.ok) else 0
+                if r.stuck or not r.ok:
+                    failures += 1
+                if not verbose:
+                    # In summary mode surface only problems + structural notices;
+                    # held/stuck/sent counts already live in the per-vessel summary.
+                    if not r.ok:
+                        print(f"    [FAIL] {r.target}: {r.message}", flush=True)
+                    elif r.report == "-":
+                        print(f"    {r.message}", flush=True)
         except Exception as e:
-            print(f"\n[FAIL] {vkey}: {e}")
+            print(f"\n[FAIL] {vkey}: {e}", flush=True)
             if args.debug:
                 raise
             failures += 1
+    print_grand_total(totals, bool(dry_run))
     return 1 if failures else 0
 
 
@@ -91,13 +103,19 @@ def cmd_fetch(args) -> int:
 
     from .fetch import fetch_vessel_data
     from .selection import resolve_target_date
+    from .transforms import _parse_dt
 
     settings = load_settings()
-    end = resolve_target_date(args.date, settings) if args.date else date.today()
+    end_arg = args.until or args.date
+    end = resolve_target_date(end_arg, settings) if end_arg else date.today()
+    start = None
+    if args.since:
+        sd = _parse_dt(args.since)
+        start = sd.date() if sd else None
     rc = 0
     for vkey in _vessels_for(args.vessel):
         try:
-            written = fetch_vessel_data(load_vessel(vkey), settings, end=end, fresh=args.fresh)
+            written = fetch_vessel_data(load_vessel(vkey), settings, end=end, start=start, fresh=args.fresh)
             print(f"[fetch] {vkey}: {len(written)} table(s) -> {settings.path('data_dir')/vkey}")
         except Exception as e:
             print(f"[fetch] {vkey}: ERROR {e}")
@@ -215,10 +233,18 @@ def build_parser() -> argparse.ArgumentParser:
     po.add_argument("--fresh", action="store_true", help="with --fetch, re-download")
     po.add_argument("--backfill-hours", type=float, default=24.0,
                     help="first run: how far back to process (default 24h)")
-    po.add_argument("--since", help="MANUAL BACKFILL: process all reports with "
-                    "ReportingTime >= this date (YYYY-MM-DD), ignoring the watermark")
+    po.add_argument("--since", help="MANUAL BACKFILL: process reports whose LOCAL date "
+                    ">= this (YYYY-MM-DD), ignoring the watermark. With --fetch, also "
+                    "sets the fetch window start (minus a completeness buffer).")
+    po.add_argument("--until", help="MANUAL BACKFILL upper bound: process reports whose "
+                    "LOCAL date <= this (YYYY-MM-DD). With --fetch, caps the fetch window "
+                    "at until+buffer so a bounded backfill (e.g. December) does not pull "
+                    "everything up to today.")
     po.add_argument("--limit", type=int, help="max performance reports this run "
                     "(0 = none, i.e. bunker reports only). Does not limit bunkers.")
+    po.add_argument("--verbose", "-v", action="store_true",
+                    help="print full per-report detail; default shows a compact live "
+                    "progress line + per-vessel and grand-total summaries")
     g2 = po.add_mutually_exclusive_group()
     g2.add_argument("--dry-run", action="store_true")
     g2.add_argument("--send", action="store_true")
@@ -226,7 +252,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     f = sub.add_parser("fetch", help="fetch data only")
     f.add_argument("--vessel", required=True, help="vessel key, or 'all'")
-    f.add_argument("--date", help="window end date (default: today)")
+    f.add_argument("--date", help="window END date (default: today); alias of --until")
+    f.add_argument("--since", help="window START date (YYYY-MM-DD) for a bounded range fetch")
+    f.add_argument("--until", help="window END date (YYYY-MM-DD); overrides --date")
     f.add_argument("--fresh", action="store_true", help="re-download (ignore cached CSVs)")
     f.set_defaults(func=cmd_fetch)
 

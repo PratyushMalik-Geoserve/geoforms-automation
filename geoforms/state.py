@@ -11,6 +11,7 @@ NEW rows (incremental on ReportingTime), so:
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -57,5 +58,15 @@ def load_state(vessel_key: str) -> VesselState:
 
 
 def save_state(vessel_key: str, state: VesselState) -> None:
+    """Persist atomically (temp file + os.replace) and keep a .bak, so the frequent
+    per-send incremental saves can never leave a half-written/corrupt state file."""
     STATE_DIR.mkdir(parents=True, exist_ok=True)
-    _path(vessel_key).write_text(json.dumps(state.to_json(), indent=1), encoding="utf-8")
+    p = _path(vessel_key)
+    tmp = Path(str(p) + ".tmp")
+    tmp.write_text(json.dumps(state.to_json(), indent=1), encoding="utf-8")
+    if p.exists():
+        try:
+            os.replace(p, Path(str(p) + ".bak"))
+        except OSError:
+            pass
+    os.replace(tmp, p)

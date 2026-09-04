@@ -30,8 +30,13 @@ from .eventdata import parse_event_report_data
 # not MeVlsHfoConsumptionMass): the vessel's single heavy / light grade is set in
 # config, so summing the grade-total guarantees nothing is missed whichever
 # sulphur grade the vessel physically burns. ROB likewise reads the Total*Rob
-# roll-up. The consumer breakdown (propulsion=Me, generator=Ae, boiler, igs) is
-# kept because the form asks for it.
+# roll-up. EVERY machine-based source consumer is mapped to its form "Used For"
+# column so nothing is dropped: Me->propulsion, Ae->generator, Boiler->boiler,
+# InertGasGenerator->igs, Incinerator->incinerator, and MGE + OtherAndVirtual ->
+# others. A `uses` value may be a single column or a LIST of columns (summed), used
+# where two source consumers share one form column (others = MGE + OtherAndVirtual).
+# The form's operation-based columns (maneuver, L/D, deballast, cargo heating, tank
+# cleaning, flushing) have no source consumer and stay blank.
 FUEL_SPEC = [
     {
         "type": "VLSFO",
@@ -41,6 +46,9 @@ FUEL_SPEC = [
             "propulsion": "MeHfoConsumptionMass",
             "generator": "AeHfoConsumptionMass",
             "boiler": "BoilerHfoConsumptionMass",
+            "igs": "InertGasGeneratorHfoConsumptionMass",
+            "incinerator": "IncineratorHfoConsumptionMass",
+            "others": ["MGEHfoConsumptionMass", "OtherAndVirtualHfoConsumptionsMass"],
         },
     },
     {
@@ -52,6 +60,8 @@ FUEL_SPEC = [
             "generator": "AeMdoMgoConsumptionMass",
             "boiler": "BoilerMdoMgoConsumptionMass",
             "igs": "InertGasGeneratorMdoMgoConsumptionMass",
+            "incinerator": "IncineratorMdoMgoConsumptionMass",
+            "others": ["MGEMdoMgoConsumptionMass", "OtherAndVirtualMdoMgoConsumptionsMass"],
         },
     },
 ]
@@ -418,14 +428,17 @@ def _offset_min(row: dict) -> int:
 
 
 def _row_uses(row: dict, fuel_spec: list[dict]) -> dict[str, dict[str, float]]:
-    """Reported per-fuel per-use consumption (MT) for one row/segment."""
+    """Reported per-fuel per-use consumption (MT) for one row/segment. A `uses`
+    value may be one column or a list of columns (summed, e.g. others = MGE +
+    OtherAndVirtual)."""
     out: dict[str, dict[str, float]] = {}
     for fs in fuel_spec:
         uses = {}
         for use, col in fs["uses"].items():
-            mt = _mt(row, col)
+            cols = col if isinstance(col, (list, tuple)) else [col]
+            mt = round(sum(_mt(row, c) for c in cols), 3)
             if mt:
-                uses[use] = round(mt, 3)
+                uses[use] = mt
         out[fs["type"]] = uses
     return out
 

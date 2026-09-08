@@ -328,9 +328,16 @@ the CSV `PortName`/UNLOCODE when the DB is unreachable.
 ## 6. Operating the sender — run scenarios
 
 Everything real goes through **`poll`**. This is the recipe book — find the
-scenario that matches your situation. All commands run from the repo root; set
-`GEOFORMS_SKIP_PORT_DB=1` for the session while the ports SQL Server is
-unreachable (port shows the CSV name instead of hanging on the lookup).
+scenario that matches your situation. All commands run from the repo root.
+
+**Ports:** UNLOCODE→name resolution reads a **cached copy of the ports table**
+(`state/ports_cache.json`), so runs need no DB connectivity. Refresh that cache
+with **`--fetch-ports`** (pulls the whole table once, up front — like `--fetch
+--fresh` for API data) whenever you're on a whitelisted host; otherwise the cache
+is reused and any code not in it falls back to the source `PortName` or the raw
+code. `GEOFORMS_SKIP_PORT_DB` is now just a hard offline guard: leave it `0`/blank
+so `--fetch-ports` works; set it to `1` only to force fully offline (then
+`--fetch-ports` is a no-op that reuses the cache).
 
 ### 6.1 Which command
 | Command | Use it for | Tracks state? |
@@ -365,6 +372,7 @@ unreachable (port shows the CSV name instead of hanging on the lookup).
 | Flag | Meaning |
 |---|---|
 | `--fetch` | download fresh data first (poll pulls a window ≥ `hold_days`+7 back, or bounded by `--since`/`--until`) |
+| `--fetch-ports` | refresh the whole ports table from the SQL Server into `state/ports_cache.json` once, up front (needs `GEOFORMS_SKIP_PORT_DB` unset + a whitelisted host); otherwise the cached table is reused |
 | `--fresh` | with `--fetch`, re-download instead of reusing cached CSVs |
 | `--since YYYY-MM-DD` | process reports whose **local (event) date** ≥ this; also sets the fetch window start (minus a `hold_days` completeness buffer). The manual-backfill lower bound. |
 | `--until YYYY-MM-DD` | process reports whose **local (event) date** ≤ this; also **caps** the fetch window at `until`+buffer instead of pulling up to today. The manual-backfill upper bound — see 6.6. |
@@ -516,8 +524,11 @@ object — check the event table), `source\*.csv` (the raw rows used).
 - **`--send` is mandatory to actually email.** No `--send` = safe dry run.
 - **Never re-send an ingested report Id** — seed it into `sent_ids` (6.7 / 6.13).
 - **Clear `RECIPIENT_OVERRIDE`** for production; it overrides forms@geoserves.com.
-- **Ports** show the CSV fallback name until the `SQL_*` creds work / while
-  `GEOFORMS_SKIP_PORT_DB=1` is set.
+- **Ports** resolve from the cached ports table (`state/ports_cache.json`). A code
+  missing from the cache shows the source `PortName` or the raw UNLOCODE — run
+  `poll --fetch-ports` once on a whitelisted host to pull the full table. Note the
+  plain string `"0"` is truthy, so `GEOFORMS_SKIP_PORT_DB` is parsed as a real bool
+  now (`0`/blank = DB allowed).
 - **A 503 from Graph does not mean the mail failed to send** — `sendMail` can
   deliver and still return 503 under throttling. The sender retries transient
   errors, so you rarely see one; if a send ultimately fails, its Id is *not*

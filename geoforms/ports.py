@@ -1,14 +1,24 @@
-"""Resolve UNLOCODE -> port name via the GeoPerform prod SQL Server (point 6).
+"""Resolve UNLOCODE -> port name from a cache of the GeoPerform prod ports table.
 
-Uses **pymssql** — a pure-Python driver (FreeTDS is bundled in the wheels), so
-there is NO dependency on a system ODBC driver on either Linux or Windows
-servers. Credentials come from .env (SQL_SERVER / SQL_DATABASE / SQL_USERNAME /
-SQL_PASSWORD / SQL_PORT, and optional SQL_PORTS_TABLE / _CODE_COLUMN /
-_NAME_COLUMN). Results are cached to state/ports_cache.json.
+Model (point 6): the WHOLE ports table is pulled once per run and cached to
+state/ports_cache.json (via `load_all()`, triggered by `poll --fetch-ports`,
+analogous to `--fetch --fresh` for the API data). Every `resolve()` then reads
+that cache only — no per-lookup DB round-trips. Between refreshes the cached
+table is reused, so a run needs no DB connectivity at all.
 
-Everything degrades gracefully: if pymssql isn't installed, the creds are unset,
-or a lookup fails, we fall back to the caller-supplied name (PortName) or the
-raw UNLOCODE. So the pipeline always runs, with or without the DB.
+Uses **pymssql** — a pure-Python driver (FreeTDS bundled in the wheels), so there
+is NO dependency on a system ODBC driver. Credentials come from .env (SQL_SERVER /
+SQL_DATABASE / SQL_USERNAME / SQL_PASSWORD / SQL_PORT, and optional
+SQL_PORTS_TABLE / _CODE_COLUMN / _NAME_COLUMN).
+
+`GEOFORMS_SKIP_PORT_DB` is a hard offline guard: when set, the ports DB is NEVER
+contacted, so even `--fetch-ports` becomes a no-op that reuses the existing cache
+(used by the test suite / calibration and any offline host). Leave it UNSET in
+production so `--fetch-ports` can refresh the table.
+
+Everything degrades gracefully: if the DB is unreachable/skipped or a code is not
+in the cache, `resolve()` falls back to the caller-supplied name (PortName) or the
+raw UNLOCODE. So the pipeline always runs, with or without a fresh table.
 """
 from __future__ import annotations
 
@@ -16,7 +26,7 @@ import json
 import os
 from pathlib import Path
 
-from .config import REPO_ROOT, env
+from .config import REPO_ROOT, env, env_bool
 
 
 class PortResolver:
@@ -36,7 +46,10 @@ class PortResolver:
         if self._conn_tried:
             return self._conn
         self._conn_tried = True
-        if env("GEOFORMS_SKIP_PORT_DB"):     # fast-path for offline/calibration runs
+        # Hard offline guard: when truthy the ports DB is NEVER contacted (even by
+        # --fetch-ports). env_bool so "0"/"false"/"" all mean OFF (the plain string
+        # "0" is truthy, so the old `if env(...)` skipped even when set to 0).
+        if env_bool("GEOFORMS_SKIP_PORT_DB", False):
             return None
         server = env("SQL_SERVER")
         database = env("SQL_DATABASE")
@@ -61,34 +74,44 @@ class PortResolver:
             self._conn = None
         return self._conn
 
-    def _db_lookup(self, code: str) -> str | None:
+    def load_all(self) -> int:
+        """Pull the ENTIRE ports table into the cache (UNLOCODE -> name) and save it.
+        Called once at the start of a run when `--fetch-ports` is given. Returns the
+        number of ports loaded; 0 when the DB is unavailable or skipped (existing
+        cache is then left untouched, so the run still uses it)."""
         conn = self._connect()
         if conn is None:
-            return None
+            return 0
         table = env("SQL_PORTS_TABLE", "ports")
         code_col = env("SQL_PORTS_CODE_COLUMN", "unlocode")
         name_col = env("SQL_PORTS_NAME_COLUMN", "name")
         try:
             cur = conn.cursor()
-            cur.execute(f"SELECT TOP 1 [{name_col}] FROM [{table}] WHERE [{code_col}] = %s", (code,))
-            row = cur.fetchone()
-            return str(row[0]) if row and row[0] is not None else None
+            cur.execute(f"SELECT [{code_col}], [{name_col}] FROM [{table}]")
+            loaded: dict[str, str] = {}
+            for row in cur.fetchall():
+                if row[0] is None or row[1] is None:
+                    continue
+                code = str(row[0]).strip().upper()
+                if code:
+                    loaded[code] = str(row[1]).strip()
         except Exception:
-            return None
+            return 0
+        if loaded:
+            self.cache.update(loaded)
+            self.save()
+        return len(loaded)
 
     # -- Public API -------------------------------------------------------- #
     def resolve(self, unlocode: str | None, fallback: str | None = None) -> str | None:
+        """Cache-only resolve (no live DB round-trip): a name if the code is in the
+        cached ports table (refresh it with `poll --fetch-ports`), else the
+        caller's fallback (PortName) or the raw code."""
         code = (unlocode or "").strip()
         if not code:
             return fallback
-        if code in self.cache:
-            return self.cache[code]
-        name = self._db_lookup(code)
-        if name:
-            self.cache[code] = name
-            return name
-        # don't cache misses (creds may arrive later); use fallback
-        return fallback or code
+        hit = self.cache.get(code) or self.cache.get(code.upper())
+        return hit or fallback or code
 
     def save(self) -> None:
         if not self.cache:

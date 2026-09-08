@@ -69,6 +69,16 @@ def cmd_poll(args) -> int:
     dry_run = False if args.send else (True if args.dry_run else None)
     verbose = getattr(args, "verbose", False)
     vessels = _vessels_for(args.vessel)
+
+    # Ports: refresh the whole cached ports table from the DB ONCE up front when
+    # --fetch-ports is given (like --fetch --fresh for the API data); otherwise the
+    # existing state/ports_cache.json is used for the whole run.
+    if getattr(args, "fetch_ports", False):
+        from .ports import get_resolver
+        n = get_resolver().load_all()
+        print(f"[ports] refreshed {n} ports into the cache" if n else
+              "[ports] ports DB unavailable/skipped — using the existing cache", flush=True)
+
     totals: dict = {}
     failures = 0
     for i, vkey in enumerate(vessels, 1):
@@ -236,6 +246,11 @@ def build_parser() -> argparse.ArgumentParser:
     po.add_argument("--vessel", required=True, help="vessel key, or 'all'")
     po.add_argument("--fetch", action="store_true", help="fetch fresh data first")
     po.add_argument("--fresh", action="store_true", help="with --fetch, re-download")
+    po.add_argument("--fetch-ports", action="store_true",
+                    help="refresh the whole ports table from the SQL Server into "
+                    "state/ports_cache.json once before the run (like --fetch/--fresh "
+                    "for API data); otherwise the cached table is reused. Needs "
+                    "GEOFORMS_SKIP_PORT_DB unset and a whitelisted host.")
     po.add_argument("--backfill-hours", type=float, default=24.0,
                     help="first run: how far back to process (default 24h)")
     po.add_argument("--since", help="MANUAL BACKFILL: process reports whose LOCAL date "

@@ -226,6 +226,38 @@ def cmd_decode(args) -> int:
     return 0
 
 
+def cmd_ingest(args) -> int:
+    """Fill + send forms from a filled-in Excel workbook (standalone path).
+    Default is a dry run; pass --send to email. One vessel per file."""
+    from pathlib import Path
+
+    from .excel.ingest import run_all, run_file
+
+    settings = load_settings()
+    send = bool(args.send)          # default: dry-run
+    try:
+        if args.all:
+            summaries = run_all(send=send, settings=settings)
+        else:
+            summaries = [run_file(Path(args.file), send=send, settings=settings)]
+    except Exception as e:
+        print(f"[FAIL] {e}", flush=True)
+        if args.debug:
+            raise
+        return 1
+
+    if len(summaries) > 1:
+        rs = sum(s.reports_sent for s in summaries)
+        bs = sum(s.bunkers_sent for s in summaries)
+        held = sum(s.reports_held for s in summaries)
+        print(f"\n{'='*56}\n GRAND TOTAL over {len(summaries)} file(s)"
+              f"{'  (DRY-RUN)' if not send else ''}\n{'='*56}")
+        print(f"   reports {'sent' if send else 'built'}: {rs}   bunkers: {bs}   HELD: {held}")
+        print("=" * 56, flush=True)
+    failed = sum(s.reports_failed + s.bunkers_failed for s in summaries)
+    return 1 if failed else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="geoforms", description="GeoForms noon-report automation.")
     p.add_argument("--debug", action="store_true", help="re-raise exceptions with traceback")
@@ -291,6 +323,16 @@ def build_parser() -> argparse.ArgumentParser:
     d = sub.add_parser("decode", help="decrypt a code (string, .code.txt, or .eml) to JSON")
     d.add_argument("code", help="the code, or a path to a file containing it")
     d.set_defaults(func=cmd_decode)
+
+    ing = sub.add_parser("ingest",
+                         help="fill+send forms from a filled-in Excel workbook (standalone path)")
+    src = ing.add_mutually_exclusive_group(required=True)
+    src.add_argument("--file", help="path to one .xlsx workbook (one vessel per file)")
+    src.add_argument("--all", action="store_true", help="process every .xlsx in excel_new/")
+    g3 = ing.add_mutually_exclusive_group()
+    g3.add_argument("--dry-run", action="store_true", help="build + write .eml, do NOT send (default)")
+    g3.add_argument("--send", action="store_true", help="send via Microsoft Graph")
+    ing.set_defaults(func=cmd_ingest)
     return p
 
 

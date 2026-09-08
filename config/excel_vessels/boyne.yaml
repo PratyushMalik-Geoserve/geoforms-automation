@@ -1,0 +1,20 @@
+# ============================================================================
+#  Excel-ingestion vessel: BOYNE
+#  One file per vessel. The `imo` here is matched to the IMO column in an
+#  incoming workbook to route the file to this config. Copy this file to add
+#  another vessel.
+# ============================================================================
+
+key: boyne
+imo: "9369928"                 # matched to the workbook's IMO column
+vessel_name: Boyne
+vessel_code: BOYN
+client_name: Geoserve          # -> recipient forms@geoserves.com (only 'abb' differs)
+
+# This vessel's offline form HTML (relative to repo root).
+form_html: "forms/GeoPerform-BOYNE.html"
+
+# The form fuelType options this vessel actually uses. A bunker/report fuel name
+# is resolved (via mappings/excel/fuel_aliases.yaml) to the first candidate that
+# appears in this list. Boyne burns one distillate grade.
+fuel_types: [LSMGO]

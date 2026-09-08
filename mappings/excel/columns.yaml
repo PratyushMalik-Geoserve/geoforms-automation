@@ -1,0 +1,126 @@
+# ============================================================================
+#  Excel template  ->  form field mapping   (shared across all Excel vessels)
+#  Column numbers are 0-based indices into the `Vessel Report Template` sheet
+#  (row 0 = title, rows 1-2 = headers, data from row 3). All scalar values are
+#  taken from a report's MAIN row (the one with a blank Event Type).
+#
+#  Derived from the workbook's own `DB_Mapping` sheet + the form field names in
+#  the vessel HTML. A field is only written if the target form actually has it,
+#  so this is a superset across Noon / Arrival / Departure.
+#
+#  Selects are snapped to their form options automatically; datetime, location,
+#  lat/long and the fuel/event tables are handled in code (excel/mapping.py).
+# ============================================================================
+
+# form_field -> template column index. Plain scalars (snapped if the field is a
+# select). Identity fields (IMO/name/code) come from the form HTML metadata, so
+# they are intentionally absent here.
+scalars:
+  voyagenumber: 3
+  port: 4
+  latitude: 16          # already a DMS string in the sheet -> passed through
+  longitude: 17
+  withiniceedge: 18
+  refugeportcall: 19
+  vesselcondition: 21
+  mainremarks: 22
+  cpspeed: 23
+  observeddistancesincelastreport: 24
+  enginedistance: 25
+  distbyspeedlognm: 26
+  slip: 27
+  mainenginehrs: 28
+  steaminghours: 29
+  reportedspeed: 30
+  mainenginesrunninghourscountervalue: 31   # ME Counter (only forms that have this field)
+  averagespeed: 32                          # Average Speed (only forms that have this field)
+  averagekw: 33
+  meoutput: 34
+  fwgeneratorhours: 35
+  avgcargotemp: 36
+  heading: 37
+  auxboilerhours: 38
+  Incineratorhours: 39
+  fwddraft: 40
+  aftdraft: 41
+  meandraft: 42
+  cargoonboard: 43
+  dwt: 44
+  displacement: 45
+  milesinseca: 46
+  watertype: 47
+  metorque: 48
+  metchrgrrpm: 49
+  meaircoolerairtempindegc: 50
+  meaircoolerairtempoutdegc: 51
+  meaircoolerwatertempin: 52
+  meaircoolerwatertempout: 53
+  dropafteraircooler: 54
+  scavengeairpressuremmwg: 55       # sheet is 'bar' -> converted to mmWg (see scalar_scale)
+  egbexhgastempin: 56
+  egbexhgastempoutdegc: 57
+  fueltempatflowmeter: 58
+  aeseaload: 59
+  sterntubelublosttosealtr: 60
+  robhightbncylinderoilltr: 61
+  roblowtbncylinderoilltr: 62
+  robmecrankcaseluboil: 63
+  robaeluboilltr: 64
+  totalbilgewatertankrobcubm: 65
+  totalbilgewatertankcontentofmax: 66
+  totalsludgetankcontentofmax: 67
+  totalsludgetankrobcubm: 68
+  airtemp: 69
+  seatemp: 70
+  barpressure: 71
+  mainwindforce: 72
+  winddirection: 73
+  swell: 74
+  swellheight: 75
+  swelldirection: 76
+  mainseastate: 77
+  seaheight: 78
+  seadirection: 79
+  twentyfourhrsotherconstypereasonduration: 88
+  scrubberinoperation: 89
+  slopsrob: 90
+  slopswater: 91
+  freshwaterreceived: 92
+  dailyfwproduction: 93
+  charterercleaningchemicalsrob: 94
+  slopsoil: 95
+  freshwaterrob: 96
+  charterercleaningkitonboard: 97
+  firstname: 98
+  lastname: 99
+
+# Unit conversions applied to a scalar's numeric value before it is written
+# (form_field -> multiplier). Rounded to 1 decimal.
+scalar_scale:
+  scavengeairpressuremmwg: 10197.16   # bar -> mmWg (1 bar = 10197.16 mmH2O)
+
+# Datetime fields: parsed from 'dd-mm-yyyy HH:MM[:SS]+HH:MM' -> form ISO
+# 'YYYY-MM-DDThh:mm:ss±HH:MM'.
+datetimes:
+  reporttime: 8
+  sbeengineatberth: 10
+
+# Location: 'N' -> At Sea, 'S' -> In Port. Also selects the at-sea vs in-port
+# fuel/event tables for a Noon report.
+location_col: 5
+
+# Upcoming-ports table: one row from these columns (emitted only if non-empty).
+upcoming_ports:
+  upcomingport: 11
+  via: 12
+  eta: 13
+  distancetogo: 14
+  projectedspeed: 15
+
+# NOT mapped (no reliable form field; values ignored):
+#   6  Start of Sea Passage      -> Voyages table only, not in the form object
+#   7  End of Sea Passage        -> Voyages table only
+#   20 Operation                 -> no form field
+# Note: mainenginesrunninghourscountervalue (col 31) and averagespeed (col 32) are
+# mapped above, but the BOYNE form does not contain those fields, so they are only
+# emitted for vessels whose form actually defines them.

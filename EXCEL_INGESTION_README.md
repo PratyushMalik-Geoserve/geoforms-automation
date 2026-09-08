@@ -1,0 +1,222 @@
+# Excel Ingestion — GeoForms
+
+A **standalone** path that fills and sends GeoServe vessel forms from a filled-in
+**Excel template**, instead of from the Databricks API. It reuses the exact same
+form encryption ("code"), email, and per-vessel state machinery, so a report
+sent this way is byte-for-byte what the browser form would produce.
+
+> The existing API path (`python -m geoforms poll ...`) is **completely
+> unchanged**. This is a separate command, separate folders, separate config.
+> The two only share the low-level building blocks (`formspec`, `codegen`,
+> `emailbody`, `graph_mailer`, `state`).
+
+---
+
+## 1. What it does
+
+For **one vessel per Excel file**:
+
+1. Reads the workbook's two data sheets:
+   - **`Vessel Report Template`** — one row per Noon / Arrival / Departure report.
+   - **`Bunker reports`** — one row per bunker delivery.
+2. Resolves the vessel from the **IMO number** in the file to a config in
+   `config/excel_vessels/`.
+3. For each report row → builds the matching form object (Noon / Arrival /
+   Departure), encrypts it, writes artifacts, and emails the code to
+   `forms@geoserves.com` (same recipient as before).
+4. For each bunker row → builds a Bunker Report form the same way.
+5. Skips anything already sent (per-vessel state), then moves the file to
+   `excel_ingested/`.
+
+**Not** done on this path (by design / per instruction):
+- No Databricks fetch, no completeness-hold, no proration/aggregation, no
+  port-name database — the Excel is already the final, analyst-curated data.
+- **No source data is emailed to the analyst and no source CSV is saved.** Only
+  the `.eml`, `.code.txt`, and `.json` artifacts are written for audit.
+
+---
+
+## 2. Folder layout
+
+```
+excel_new/                       drop .xlsx files here (one vessel per file)
+excel_ingested/                  files are moved here after a successful --send
+config/excel_vessels/<key>.yaml  per-vessel config (IMO, form, client, fuels)
+mappings/excel/columns.yaml      template column -> form field map (shared)
+mappings/excel/fuel_aliases.yaml global fuel-name -> form fuel-type groups
+output/<key>/{eml,code,json}/    per-report artifacts (reused; NO source CSV)
+state/<key>.json                 reused state model; holds the sent natural keys
+```
+
+---
+
+## 3. Per-vessel config
+
+One file per vessel in `config/excel_vessels/`. The file's IMO is matched to the
+IMO column in any incoming workbook.
+
+```yaml
+# config/excel_vessels/boyne.yaml
+key: boyne
+imo: "9369928"
+vessel_name: Boyne
+vessel_code: BOYN
+client_name: Geoserve                       # -> recipient forms@geoserves.com
+form_html: "forms/GeoPerform-BOYNE.html"
+
+# The form fuelType options this vessel actually uses. Used to resolve a bunker
+# grade to a concrete form option (see fuel mapping below). Boyne burns one fuel.
+fuel_types: [LSMGO]
+```
+
+**Adding another vessel later:** drop its form HTML under `forms/`, copy this
+file, change the five values, done. Different client → set `client_name` (only
+`abb` routes to the ABB recipient; everything else → `forms@geoserves.com`).
+
+---
+
+## 4. Fuel-name mapping
+
+Excel fuel names are not always the form's option strings (e.g. the Bunker sheet
+says **`LGO`**; the form option is **`LSMGO`**). A shared, extensible table maps
+**a group of source names → a list of candidate form fuel-types**; the chosen
+type is the first candidate that is in the vessel's `fuel_types`.
+
+```yaml
+# mappings/excel/fuel_aliases.yaml
+- source:     [LGO, MGO, MDO]
+  form_types: [LSMGO, MDO]
+# add more groups over time
+```
+
+Example: a vessel bunkers `MGO`; its form lists `LSMGO` → `MGO` resolves to
+`LSMGO`. For Boyne, `LGO` → candidates `[LSMGO, MDO]` → `LSMGO` (the only fuel in
+Boyne's `fuel_types`).
+
+The report-template fuel blocks are already labelled with form-native grades
+(`LSMGO`, `VLSFO>20cst`, `VLSFO<=20cst`) and snap directly to the form options;
+they pass through the same alias resolver so a future mismatch is handled too.
+
+---
+
+## 5. How rows map to forms
+
+### One report = one or more rows (main row + event rows)
+A single report is a **group of consecutive template rows sharing the same
+`IMO | Report Date/Time`**:
+- **Main row** — the one row in the group with a **blank Event Type**. It holds
+  all the common report data (position, weather, drafts, ROB, officer, …) and the
+  **report-level** fuel figures. (Invariant: exactly one main row per report;
+  verified across all 331 Boyne reports.)
+- **Event rows** — the remaining rows, each carrying one **event** (Event Type +
+  obs distance + start/end time & position) and that event's own fuel figures.
+
+The event rows must all be read together with the main row to build one form.
+Every Departure and in-port Noon is expected to be fully tiled by its events —
+see §5.4.
+
+### 5.1 Report routing (`Form Identifier` column → form)
+| Form Identifier in Excel      | Form               | Fuel/event tables used |
+|-------------------------------|--------------------|------------------------|
+| `Noon At Sea`                 | `NoonReportForm`   | `atsea*` (location At Sea) |
+| `Noon In Port`                | `NoonReportForm`   | `inport*` (location In Port) |
+| `Arrival`                     | `ArrivalNoticeForm`| `atsea*` |
+| `Departure`                   | `DepartureNoticeForm` | `inport*` |
+
+### 5.2 Scalar column mapping
+The full template-column → form-field map lives in `mappings/excel/columns.yaml`
+(derived from the workbook's own **`DB_Mapping`** sheet), all from the **main
+row**. Highlights:
+- **Report Date/Time** → `reporttime` (already carries a `+HH:MM` offset).
+- **Position** (lat/long DMS strings), drafts, DWT, displacement, weather, oils
+  and water ROB, remarks, officer name (`firstname`/`lastname`) → their form
+  fields, 1:1.
+
+### 5.3 Report-level fuel table (from the main row)
+The main row's fuel block → one row per fuel grade in `atseabunkerrobdetails`
+(at sea) or `inportbunkerrobdetails` (in port):
+`robstart` (Start), `remaining`, and the "used for" columns `propulsion,
+maneuver, generator, loaddischarge, deballast, igs, boiler, incinerator,
+cargoheating, tankcleaning, others`. Consumption is **derived from those
+columns** (not copied from the sheet's Main/Aux/Total):
+- `mainEngineConsumption` = Propulsion + Manoeuvring
+- `auxEngineConsumption` = sum of all other "used for" columns
+- `consumption` = main + aux
+- `adjustment` is **left unset** — the form computes it automatically on load.
+
+### 5.4 Per-event tables (from the event rows)
+Each event row → one row in `atseaeventrobdetails` / `inporteventrobdetails`:
+`gs<atsea|inport>eventtypes` (Event Type, snapped to the form's option),
+`observeddistance`, `startTime`, `endTime`, `startlatitude/longitude`,
+`endlatitude/longitude`. Each such row also carries a **nested per-event fuel
+table** (`gs<atsea|inport>eventtypesbunkerrobdetails`) with one entry per fuel
+grade: `fuelType`, `robstart` (event Start), `robend` (event Remaining), the
+"used for" columns, and `consumption` (same main/aux rule as §5.3).
+
+**Verification / hold (per your requirement):** for every **Departure** and
+**Noon In Port** report, the events must **tile the report period** — sorted by
+time they must be contiguous (each event's end = the next event's start), start at
+the previous report's time, and end at this report's Report Date/Time. A report
+whose events do **not** tile cleanly (gap, overlap, wrong boundary, or no events)
+is **held — not sent** — and listed in the run summary as *needs-attention* so the
+sheet can be corrected and re-ingested. (Noon At Sea and Arrival are not gated on
+tiling.)
+
+### Bunker rows (`Bunker reports` sheet)
+Each delivery → one `BunkerReportForm`, filling `gsfueltypeandquantity`:
+- `fuelType` — from the Fuel Grade via the alias table (`LGO`→`LSMGO`).
+- `quantitylifted` — the **BDN** quantity figure.
+- `fueldensity`, `fuelsulphurcontent`, `fuelviscosity` — the density / sulphur /
+  viscosity columns.
+- `reporttime` — the **Delivery Date/Time** column, used as-is.
+- `bdnnumber` — blank (the sheet has no BDN document number yet).
+- `port` — the Port column.
+
+---
+
+## 6. Duplicate protection (per-vessel state)
+
+The sheet has no row-ID column, so a stable **natural key** identifies each item
+and is stored in `state/<key>.json`. Re-ingesting the same file, or a later
+updated file for the same vessel, never re-sends what already went out.
+
+- **Reports:** `IMO | Report Date/Time` (a report's date/time is unique per
+  vessel; all rows sharing it are one report).
+- **Bunkers:** `IMO | fuel grade | delivery date`.
+
+A report is **skipped as unidentifiable** only if its main row is missing IMO or
+Report Date/Time. Otherwise the sheet is trusted and it is sent as-is — blank
+non-key fields are not flagged.
+
+A **dry run never advances state and never moves the file**, so it is a safe,
+repeatable preview.
+
+---
+
+## 7. Running it
+
+```powershell
+# Dry run (default): build artifacts for every not-yet-sent row, send nothing.
+python -m geoforms ingest --file excel_new\Boyne_Vessel_Reports....xlsx
+
+# Live send:
+python -m geoforms ingest --file excel_new\Boyne_Vessel_Reports....xlsx --send
+
+# Process every file waiting in excel_new\:
+python -m geoforms ingest --all --send
+```
+
+On a successful `--send`, the file moves to `excel_ingested/`. See
+`EXCEL_INGESTION_RUNBOOK.md` for first-time setup, scheduling, and
+troubleshooting.
+
+---
+
+## 8. Safety notes (same as the API path)
+
+- `RECIPIENT_OVERRIDE` in `.env` must be **empty** for production sends to
+  `forms@geoserves.com`; set it to your own address only for testing.
+- The AES key is client-side obfuscation shared with the form, not confidential
+  protection.
+- `.env`, `credentials/`, `data/`, `state/`, `output/`, and `*.xlsx` are
+  gitignored — no secrets or vessel data are committed.

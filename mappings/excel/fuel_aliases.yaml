@@ -1,0 +1,22 @@
+# ============================================================================
+#  Fuel-name aliases  (shared across all Excel vessels)
+#
+#  Excel fuel names are not always the form's fuelType option strings. Each group
+#  maps a set of SOURCE names (as they appear in the Excel — Bunker sheet Fuel
+#  Grade, or a report fuel-block label) to an ordered list of candidate FORM
+#  fuel-type options. The chosen option is the first candidate that is also in
+#  the vessel's own `fuel_types` (config/excel_vessels/<key>.yaml).
+#
+#  Example: a vessel bunkers 'MGO' and its form lists 'LSMGO' -> 'MGO' resolves
+#  to 'LSMGO'. Matching is case-insensitive and ignores surrounding spaces.
+#
+#  Add more groups over time (multiple names on the left, multiple on the right).
+# ============================================================================
+- source:     [LGO, MGO, MDO, LSMGO, ULSFO, DMA, DMB]
+  form_types: [LSMGO, MGO, MDO]
+
+- source:     [VLSFO, "VLSFO>20cst", "VLSFO<=20cst", RMG380, RMD80, RME180]
+  form_types: ["VLSFO (>20 CST)", "VLSFO (<=20 CST)", VLSFO]
+
+- source:     [HSFO, HFO, RMK500]
+  form_types: [HSFO]

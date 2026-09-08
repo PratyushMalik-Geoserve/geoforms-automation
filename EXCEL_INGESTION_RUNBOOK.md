@@ -1,0 +1,117 @@
+# Excel Ingestion — Runbook
+
+Operational steps for the Excel-file report path. For the design/overview see
+`EXCEL_INGESTION_README.md`. For the Databricks API path see `RUNBOOK.md` (that
+path is untouched by this one).
+
+---
+
+## 1. One-time setup for a new vessel
+
+1. **Add the form HTML** under `forms/` (e.g. `forms/GeoPerform-BOYNE.html`).
+2. **Create the vessel config** `config/excel_vessels/<key>.yaml`:
+   ```yaml
+   key: boyne
+   imo: "9369928"
+   vessel_name: Boyne
+   vessel_code: BOYN
+   client_name: Geoserve
+   form_html: "forms/GeoPerform-BOYNE.html"
+   fuel_types: [LSMGO]
+   ```
+   - `imo` **must** match the IMO column in that vessel's workbooks — it is how a
+     file is routed to this config.
+   - `fuel_types` = the form fuelType options the vessel actually uses.
+3. **Check the fuel alias table** `mappings/excel/fuel_aliases.yaml` covers the
+   fuel names that appear in the vessel's Bunker sheet. Add a group if not:
+   ```yaml
+   - source:     [LGO, MGO, MDO]
+     form_types: [LSMGO, MDO]
+   ```
+4. **Confirm `.env`** (shared with the API path) has valid Microsoft Graph
+   credentials and that `RECIPIENT_OVERRIDE` is **empty** for production.
+
+---
+
+## 2. Daily / per-file operation
+
+1. Drop the vessel's `.xlsx` into `excel_new/` (one vessel per file).
+2. **Preview first (dry run):**
+   ```powershell
+   python -m geoforms ingest --file excel_new\<file>.xlsx
+   ```
+   Review the summary: how many reports/bunkers are new vs already-sent, and the
+   artifacts written under `output/<key>/`. Decrypt a `.code.txt` if you want to
+   verify a form object (`python -m geoforms decode ...`, same as the API path).
+3. **Send for real:**
+   ```powershell
+   python -m geoforms ingest --file excel_new\<file>.xlsx --send
+   ```
+   Each new report/bunker is emailed to `forms@geoserves.com`; its natural key is
+   recorded in `state/<key>.json` the moment it sends (so a crash never
+   re-sends). On success the file is moved to `excel_ingested/`.
+4. **Batch mode** — process everything waiting:
+   ```powershell
+   python -m geoforms ingest --all --send
+   ```
+
+---
+
+## 3. Re-sending / updated files
+
+- Dropping an **updated** workbook for the same vessel and re-running is safe:
+  rows whose natural key was already sent are skipped; only genuinely new or
+  changed-key rows go out.
+- To **force** a re-send of a specific report, remove its key from
+  `state/<key>.json` (keep the `.bak`), then re-run.
+- A dry run can be repeated any number of times — it changes no state and moves
+  no files.
+
+---
+
+## 4. What the summary tells you
+
+Per vessel/file the run prints counts of: reports sent, bunkers sent, already-sent
+(skipped), reports whose events don't tile the period (needs-attention, still
+sent), and unidentifiable reports skipped (main row missing IMO / Report
+Date/Time, or a blank Form Identifier so the form can't be chosen). A grand total
+closes a `--all` run.
+
+---
+
+## 5. Scheduling on the Windows VM
+
+Mirror the API path's Task Scheduler setup (see `RUNBOOK.md` §8), but point the
+action at the Excel driver:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\run_excel.ps1 -Send
+```
+
+`run_excel.ps1` runs `ingest --all` over `excel_new/`. Because ingestion is
+file-driven, the usual trigger is **on file arrival** rather than a fixed clock:
+either schedule it a few times a day, or add a folder-watch trigger on
+`excel_new/`. State + `excel_ingested/` make repeated runs idempotent.
+
+---
+
+## 6. Troubleshooting
+
+| Symptom | Cause / fix |
+|---|---|
+| `No vessel config matches IMO <n>` | Add/adjust `config/excel_vessels/<key>.yaml` with that `imo`. |
+| A fuel grade comes out blank on the form | The Bunker/template grade isn't in `fuel_aliases.yaml`, or none of its candidates is in the vessel's `fuel_types`. Add the mapping. |
+| All rows show as "already sent" | Their keys are in `state/<key>.json`. Expected on a re-run; clear specific keys to resend. |
+| `Graph sendMail failed [4xx/5xx]` | Same as the API path — the send is retried with backoff; the key is only recorded after a real success, so no duplicate send. |
+| File didn't move to `excel_ingested/` | Only `--send` runs move it, and only after all rows are processed without an abort. Dry runs never move it. |
+| Report Date/Time not parsing | Expected format `dd-mm-yyyy HH:MM+HH:MM` (offset included). Fix the cell and re-run. |
+
+---
+
+## 7. Guarantees
+
+- The API path (`poll`) and this path never touch each other's fetch logic; they
+  only share `codegen`/`emailbody`/`graph_mailer`/`state`.
+- Sends are idempotent: the natural key is recorded per successful send.
+- No source data leaves the machine beyond the encrypted form code in the email;
+  no source CSV is written.

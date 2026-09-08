@@ -48,6 +48,12 @@ Thumbs.db
 data/**/_raw/
 *.xlsx
 
+# ---- Excel ingestion (keep the folders, ignore the vessel workbooks in them) ----
+excel_new/*
+excel_ingested/*
+!excel_new/.gitkeep
+!excel_ingested/.gitkeep
+
 # Local runtime state (watermarks, previous-report snapshot, ports cache)
 state/
 

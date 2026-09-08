@@ -382,7 +382,7 @@ so `--fetch-ports` works; set it to `1` only to force fully offline (then
 | `--send` | actually email **and** persist state (incrementally) |
 
 ### 6.4 Reading the result
-**Default (summary) mode** — for a big backfill you don't want thousands of lines
+**Default (summary) mode** — compact by design; you don't want thousands of lines
 scrolling past. You get:
 - a **live progress line** per vessel that overwrites itself:
   `eagle_hanover  212/338  sent=210 done=211 held=1 blocked=0 fail=1 left=126`;
@@ -391,7 +391,12 @@ scrolling past. You get:
   `sent`, `held`, `blocked` (stuck), `failed` (send error), and — if a vessel
   aborted — `not processed`.
 
-Add **`--verbose`** to get the old per-report detail instead, each printed as:
+Summary mode prints **no per-report line** for held/stuck (they'd flood a run
+with a hold backlog) — only their counts, plus any `[FAIL]` send errors and
+structural notices; **stuck reports still e-mail the analyst alert**. The
+per-table `[fetch]` lines are likewise suppressed (one window line per vessel).
+
+Add **`--verbose`** to get the full per-report detail instead, each printed as:
 - **`[OK ]`** — built and (with `--send`) emailed to forms@geoserves.com; Id recorded.
 - **`[HELD]`** — window not complete yet (see 6.10). **Not an error**; re-checks and auto-sends on a later run.
 - **`[STUCK]`** — still incomplete after `hold_days` (21); never auto-sent, an analyst alert is emailed.
@@ -494,9 +499,19 @@ send. Never leave `RECIPIENT_OVERRIDE` set in production — it silently redirec
 away from forms@geoserves.com.
 
 ### 6.9 Scenario E — Ongoing daily (scheduled)
-Task Scheduler runs `scripts/run_daily.ps1` → `poll --vessel all --fetch --send`.
-Nothing to do by hand: late/out-of-order data is handled by complete-or-hold;
-held reports send automatically once complete; STUCK reports alert an analyst.
+Task Scheduler runs `scripts/run_daily.ps1` → `poll --vessel all --fetch
+--fetch-ports --send`. Nothing to do by hand: late/out-of-order data is handled by
+complete-or-hold; held reports send automatically once complete; STUCK reports
+alert an analyst.
+
+**Why the daily run is cheap** (it does NOT re-scan the year): the fetch pulls only
+a **`hold_days`+7 window by `ReportingTime`** (the *submission* time), so it sees
+just recently-submitted rows — including late/out-of-order ones with old event
+dates. `--fetch --fresh` overwrites the data folder to that window, and `sent_ids`
+skips everything already delivered, so a steady-state day has **~0–1 candidates**
+per vessel (plus any still inside the hold window being re-checked). The window is
+sized to `hold_days` on purpose so a held report gets re-checked until it completes
+or STUCKs — shrinking it would drop held reports, so the hold/buffer stays.
 
 ### 6.10 What "HELD" means (so you don't panic)
 A report is held — correctly, not an error — until its window is complete:
@@ -583,3 +598,44 @@ python -m geoforms poll --vessel all --since 2025-12-01 --until 2025-12-31 --fet
 # Decode any code back to JSON (compare pipeline vs. a real browser submission)
 python -m geoforms decode output\eagle_passos\code\noon_2026-07-13T1200_NoonPort.code.txt
 ```
+
+---
+
+## 8. Deploying on a Windows VM (scheduled, unattended)
+
+The fetch needs the **corporate network / whitelisted IP** (Databricks + the ports
+SQL Server), so run on an on-prem / VPN Windows VM — not a public CI runner.
+
+1. **Provision & network.** A Windows Server/10/11 VM on the corp network; confirm
+   its IP is whitelisted for **Databricks Delta Sharing** and the **ports SQL
+   Server**. Install **Python 3.11+** (or Miniconda).
+2. **Get the code.** `git clone` the repo (or copy it) to e.g. `C:\GeoForms`, then
+   `powershell -ExecutionPolicy Bypass -File setup.ps1` (creates `.venv`, installs
+   `requirements.txt`).
+3. **Secrets & config.** Fill `.env` (Azure Graph app creds + `GRAPH_SENDER`; the
+   `SQL_*` ports creds; leave `GEOFORMS_SKIP_PORT_DB=0` and `RECIPIENT_OVERRIDE`
+   **blank**) and `credentials\delta_sharing_profile.json` (Databricks token).
+   Add each vessel's `config\vessels\<key>.yaml` + `forms\<key>\...html`.
+4. **Prove it by hand first** (as the account that will own the task):
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\run_daily.ps1            # dry run, all vessels
+   powershell -ExecutionPolicy Bypass -File scripts\run_daily.ps1 -Send      # live once you're happy
+   ```
+   Check a `.eml`/inbox, and that ports resolve to names (`[ports] refreshed N`).
+5. **One-time cache warm-up** (fixes the port backlog): `poll --vessel all
+   --fetch-ports --dry-run` once, so `state\ports_cache.json` holds the whole table.
+6. **Register the schedule** (see 6.4/register_task.ps1 §4 below):
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\register_task.ps1 -Time 13:30 -Send
+   ```
+   Pick a time **after** the noon reports land at the source. It prompts for the
+   run-as account's password and installs a daily task that runs whether or not
+   anyone is logged on.
+7. **Operate.** Watch the first few days: Task Scheduler → History, and the run's
+   stdout (redirect to a log if you want — `... run_daily.ps1 -Send *>> logs\daily.log`).
+   STUCK reports e-mail the analyst (`SOURCE_COPY_TO`). Keep the VM patched; the
+   token/secret expiries (Databricks, Azure client secret) are the usual break
+   points — rotate before they lapse.
+
+**State/data live on the VM** (`state\`, `data\`, `output\` — all gitignored), so
+don't wipe them between runs: `sent_ids` is what prevents re-sends.

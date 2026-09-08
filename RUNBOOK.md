@@ -391,10 +391,13 @@ scrolling past. You get:
   `sent`, `held`, `blocked` (stuck), `failed` (send error), and — if a vessel
   aborted — `not processed`.
 
-Summary mode prints **no per-report line** for held/stuck (they'd flood a run
-with a hold backlog) — only their counts, plus any `[FAIL]` send errors and
-structural notices; **stuck reports still e-mail the analyst alert**. The
-per-table `[fetch]` lines are likewise suppressed (one window line per vessel).
+Summary mode prints a line **per held/stuck report** (with its date/time + event
+type — these need attention), plus `[FAIL]` send errors and structural notices,
+but **no line per sent/completed report** (those are just the counts). Progress is
+printed only on **large runs** (≥50 candidates), every 50 reports, as normal lines
+(no overwriting `\r` — some terminals/logs concatenate it). A steady daily run has
+~0–1 candidates per vessel, so you typically see just the summary. The per-table
+`[fetch]` lines are also suppressed (one window line per vessel).
 
 Add **`--verbose`** to get the full per-report detail instead, each printed as:
 - **`[OK ]`** — built and (with `--send`) emailed to forms@geoserves.com; Id recorded.

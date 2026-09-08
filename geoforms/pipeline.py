@@ -471,6 +471,19 @@ def run_new_reports(
                   if C.is_report(r.get("EventType", "")) and str(r.get("Id")) not in sent]
     if s_date is not None:
         candidates = [r for r in candidates if localdate(r) >= s_date]
+    elif u_date is None:
+        # DEFAULT window (no --since/--until): only the last hold_days+7 by
+        # ReportingTime (the fetch's own key), so a stale/wide data folder — or a
+        # run without --fetch — still checks just the recent window instead of
+        # re-scanning thousands of already-sent reports. Late/out-of-order rows keep
+        # a recent ReportingTime, so they're still included; held reports within the
+        # hold window likewise. Rows with no ReportingTime are kept (edge case).
+        rt_floor = today - timedelta(days=hold_days + 7)
+
+        def _rt_date(r):
+            d = _parse_dt(r.get("ReportingTime") or r.get("LocalTime"))
+            return d.date() if d else None
+        candidates = [r for r in candidates if (_rt_date(r) or today) >= rt_floor]
     if u_date is not None:
         candidates = [r for r in candidates if localdate(r) <= u_date]
     if limit is not None:
@@ -552,7 +565,11 @@ def run_new_reports(
 
         if verbose:
             print_result(res)
-        else:
+        elif total >= 50 and (processed % 50 == 0 or processed == total):
+            # Sparse progress for LARGE runs only, as permanent lines (no \r, which
+            # some terminals / task-scheduler logs don't render — it just concatenates
+            # a line per report). Small runs print nothing here; the per-vessel summary
+            # and any held/stuck lines are enough.
             cnt["throttled"] = mailer.throttled if mailer else 0
             _progress_line(vessel.key, processed, total, cnt)
 
@@ -694,14 +711,14 @@ def _alert_stuck(vessel, settings, stuck: list[RunResult], dry_run: bool) -> Non
 
 
 def _progress_line(vessel: str, done: int, total: int, cnt: dict) -> None:
-    """Single in-place status line (overwrites itself) so a long run stays inside
-    one terminal line instead of scrolling thousands away."""
+    """A sparse, permanent progress line (printed every 50 reports on large runs) —
+    a normal newline-terminated line so it renders in any terminal / log, rather
+    than an overwriting \\r line that some environments just concatenate."""
     rem = max(total - done, 0)
-    thr = f" throttled={cnt['throttled']:<4}" if cnt.get("throttled") else ""
-    print(f"\r  {vessel:<20} {done:>5}/{total:<5}  sent={cnt['sent']:<5} "
-          f"done={cnt['completed']:<5} held={cnt['held']:<4} blocked={cnt['blocked']:<4} "
-          f"fail={cnt['failed']:<4} left={rem:<5}{thr}",
-          end="", flush=True)
+    thr = f" throttled={cnt['throttled']}" if cnt.get("throttled") else ""
+    print(f"    {vessel:<20} {done:>5}/{total:<5}  sent={cnt['sent']} "
+          f"done={cnt['completed']} held={cnt['held']} blocked={cnt['blocked']} "
+          f"fail={cnt['failed']} left={rem}{thr}", flush=True)
 
 
 def _print_vessel_summary(vessel: str, cnt: dict, remaining: int, aborted: bool,

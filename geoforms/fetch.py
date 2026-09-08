@@ -95,6 +95,7 @@ def fetch_vessel_data(
     fresh: bool = False,
     profile_path: Path | None = None,
     start: date | None = None,
+    quiet: bool = False,
 ) -> dict[str, Path]:
     """Download the tables this vessel needs into data/<vessel>/ and return
     {table_name: csv_path}.
@@ -143,7 +144,8 @@ def fetch_vessel_data(
                 out_path = out_dir / _safe_name(schema.name, tname)
                 if out_path.exists() and not fresh:
                     written[tname] = out_path
-                    print(f"[fetch]   skip (exists): {out_path.name}")
+                    if not quiet:
+                        print(f"[fetch]   skip (exists): {out_path.name}")
                     continue
 
                 url = f"{profile}#{share.name}.{schema.name}.{tname}"
@@ -193,7 +195,8 @@ def fetch_vessel_data(
 
                 df.to_csv(out_path, index=False)
                 written[tname] = out_path
-                print(f"[fetch]   saved {out_path.name}: {len(df)} rows")
+                if not quiet:
+                    print(f"[fetch]   saved {out_path.name}: {len(df)} rows")
 
                 # Historical archive: keep every fetch, day-wise, tagged with the
                 # trigger date and the window it covered (never overwritten).

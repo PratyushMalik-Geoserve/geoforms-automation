@@ -93,15 +93,12 @@ def cmd_poll(args) -> int:
                 if r.stuck or not r.ok:
                     failures += 1
                 if not verbose:
-                    # In summary mode surface problems, structural notices, and the
-                    # held/stuck reports (with their date/time) so they're actionable;
-                    # sent/completed counts live in the per-vessel summary line.
+                    # Compact summary output: surface only actionable send errors and
+                    # structural notices. Held/stuck are counted in the per-vessel and
+                    # grand-total summaries and listed (with date/time) only under
+                    # --verbose; stuck reports also trigger the analyst e-mail alert.
                     if not r.ok:
                         print(f"    [FAIL ] {r.target}: {r.message}", flush=True)
-                    elif r.stuck:
-                        print(f"    [STUCK] {r.message}", flush=True)
-                    elif r.held:
-                        print(f"    [HELD ] {r.message}", flush=True)
                     elif r.report == "-":
                         print(f"    {r.message}", flush=True)
         except Exception as e:

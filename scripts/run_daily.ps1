@@ -5,7 +5,7 @@
     (see register_task.ps1). Exit code is non-zero if any report fails.
 
 .PARAMETER Vessel   Vessel key, or "all" (default: all).
-.PARAMETER Report   noon|arrival|departure|bunker|all (default: noon).
+.PARAMETER Report   noon|arrival|departure|bunker|all (default: all).
 .PARAMETER Date     YYYY-MM-DD | today | yesterday (default: from settings).
 .PARAMETER Send     Actually send via Graph. Omit for a dry run (.eml only).
 .PARAMETER NoFetch  Skip the data fetch (use already-downloaded CSVs).
@@ -20,7 +20,7 @@
 #>
 param(
     [string]$Vessel = "all",
-    [string]$Report = "noon",
+    [string]$Report = "all",
     [string]$Date = "",
     [switch]$Send,
     [switch]$NoFetch
@@ -36,8 +36,11 @@ if (-not (Test-Path $Py)) { $Py = "$env:USERPROFILE\miniconda3\envs\misc\python.
 if (-not (Test-Path $Py)) { $Py = "python" }
 
 # `poll` = process every NEW report since the last run (the trigger entry point).
+# The fetch pulls only a hold_days+7 window (by ReportingTime) and sent_ids skips
+# everything already delivered, so a daily run checks just the newest reports plus
+# any still within the hold window. --fetch-ports refreshes the ports name table.
 $argv = @("-m", "geoforms", "poll", "--vessel", $Vessel)
-if (-not $NoFetch) { $argv += "--fetch" }
+if (-not $NoFetch) { $argv += @("--fetch", "--fetch-ports") }
 if ($Send)    { $argv += "--send" } else { $argv += "--dry-run" }
 
 Write-Host "Running: $Py $($argv -join ' ')" -ForegroundColor Cyan

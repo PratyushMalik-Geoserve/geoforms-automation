@@ -443,7 +443,8 @@ def run_new_reports(
         buf = timedelta(days=hold_days)
         fetch_end = min(today, (u_date + buf)) if u_date else today
         fetch_start = (s_date - buf) if s_date else (today - timedelta(days=hold_days + 7))
-        fetch_vessel_data(vessel, settings, end=fetch_end, start=fetch_start, fresh=True)
+        fetch_vessel_data(vessel, settings, end=fetch_end, start=fetch_start,
+                          fresh=True, quiet=not verbose)
 
     data_dir = settings.path("data_dir") / vessel.key
     if not data_dir.exists():

@@ -162,8 +162,8 @@ def test_end_to_end_build_and_encrypt():
             nfo, _ = M.build_report_form_object(nspec, vessel, r, colmap, aliases, blocks)
             bar = M._num(r.main.get(55))
             assert abs(float(nfo["scavengeairpressuremmwg"]) - round(bar * 10197.16, 1)) < 0.5
-            if M._num(r.main.get(31)) is not None:      # form 'Main Engine Hrs' = ME Counter
-                assert nfo["mainenginehrs"] == M._scalar_str(r.main.get(31))
+            if M._num(r.main.get(28)) is not None:      # form 'Main Engine Hrs' = Excel col 28
+                assert nfo["mainenginehrs"] == M._scalar_str(r.main.get(28))
             assert "averagespeed" not in nfo            # form auto-calculates speed
             break
 

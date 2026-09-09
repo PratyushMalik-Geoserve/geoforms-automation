@@ -29,7 +29,7 @@ scalars:
   enginedistance: 25
   distbyspeedlognm: 26
   slip: 27
-  mainenginehrs: 31        # form 'Main Engine Hrs' takes the ME Counter reading (col 31)
+  mainenginehrs: 28
   steaminghours: 29
   reportedspeed: 30
   averagekw: 33
@@ -119,6 +119,6 @@ upcoming_ports:
 #   6  Start of Sea Passage      -> Voyages table only, not in the form object
 #   7  End of Sea Passage        -> Voyages table only
 #   20 Operation                 -> no form field
-#   28 Main Engine Hrs           -> the form's 'Main Engine Hrs' takes the ME Counter
-#                                    (col 31) instead; this column is unused
+#   31 ME Counter                -> no matching field in the BOYNE form (the form's
+#                                    'Main Engine Hrs' takes the Excel Main Engine Hrs, col 28)
 #   32 Average Speed             -> the form auto-calculates it in the reported-speed field

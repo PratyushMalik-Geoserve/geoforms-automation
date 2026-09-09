@@ -1,35 +1,32 @@
 """Read a filled-in vessel workbook into structured reports + bunker rows.
 
-The `Vessel Report Template` sheet has a title row (0) and two header rows (1-2);
-data starts at row 3. One *report* is a group of rows sharing (IMO, Report
-Date/Time): exactly one MAIN row (blank Event Type) carrying the common data, plus
-zero or more EVENT rows. The `Bunker reports` sheet has a 3-tier header; data
-starts at row 4.
+Columns are resolved by their HEADER NAME, never by a fixed position, so adding,
+removing or reordering columns for another vessel does not break the mapping:
 
-Cells are returned by 0-based column index with NaN/blank normalised to None.
+  * the template header row is found by locating the 'Report Date/Time' label;
+  * each fuel-grade block is found by locating a 'Start (MT)' header, its grade
+    label read from the row above, and its span running to the next block;
+  * the Bunker sheet's data start is found by locating the first real date in the
+    'Delivery Date' column, with the most specific header cell naming each column.
+
+Label matching is case/punctuation-insensitive with a unique-containment fallback
+(so 'Density' still matches a 'Density (MT/m3)' header).
+
+One *report* is a group of rows sharing (IMO, Report Date/Time): exactly one MAIN
+row (blank Event Type) carrying the common data, plus zero or more EVENT rows.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-# ---- Column indices in the Vessel Report Template sheet --------------------
-IMO_COL, VOY_COL, RDT_COL, FI_COL = 0, 3, 8, 9
-EVENT_TYPE_COL = 80
-EVENT_START_DT_COL, EVENT_END_DT_COL = 84, 85
-TEMPLATE_DATA_START = 3
-
-# Repeating fuel-grade consumption blocks: 17 columns each, from col 100.
-FUEL_BLOCK_BASE = 100
-FUEL_BLOCK_WIDTH = 17
-FUEL_BLOCK_COUNT = 4
-FUEL_LABEL_ROW = 1   # row 1 carries each block's grade label
-
-# ---- Column indices in the Bunker reports sheet ----------------------------
-B_SUPPLIER, B_PORT, B_COUNTRY, B_GRADE, B_DELIVERY = 1, 2, 3, 4, 5
-B_QTY_SHIP, B_QTY_BDN, B_DENSITY, B_VISCOSITY, B_SULPHUR = 6, 7, 8, 9, 10
-BUNKER_DATA_START = 4
+# Defaults, overridden by mappings/excel/columns.yaml.
+_D_REPORT_DT = "Report Date/Time"
+_D_ROBSTART = "Start (MT)"
+_D_EVENT_TYPE = "Event Type"
+_HEADER_SCAN_ROWS = 10
 
 
 def _clean(v: Any) -> Any:
@@ -47,8 +44,89 @@ def _clean(v: Any) -> Any:
     return v
 
 
-def _row_cells(series) -> dict[int, Any]:
-    return {i: _clean(series.iloc[i]) for i in range(len(series))}
+def _norm(s: Any) -> str:
+    """Normalise a header label for matching: lowercase, non-alphanumerics -> space."""
+    return re.sub(r"[^a-z0-9]+", " ", str(s).lower()).strip()
+
+
+@dataclass
+class ColumnIndex:
+    """Resolves a header name to a column index (exact, then unique containment)."""
+    by_label: dict[str, int] = field(default_factory=dict)
+
+    def add(self, label: Any, idx: int) -> None:
+        k = _norm(label)
+        if k and k not in self.by_label:
+            self.by_label[k] = idx
+
+    def col(self, label: Any) -> int | None:
+        if label is None:
+            return None
+        key = _norm(label)
+        if not key:
+            return None
+        if key in self.by_label:
+            return self.by_label[key]
+        hits = {i for lab, i in self.by_label.items() if key in lab or lab in key}
+        return hits.pop() if len(hits) == 1 else None
+
+    def value(self, cells: dict[int, Any], label: Any) -> Any:
+        c = self.col(label)
+        return None if c is None else cells.get(c)
+
+
+@dataclass
+class FuelBlock:
+    grade: str
+    cols: ColumnIndex
+
+
+@dataclass
+class TemplateLayout:
+    header_row: int
+    data_start: int
+    cols: ColumnIndex                       # the unique region (before fuel blocks)
+    fuel_blocks: list[FuelBlock] = field(default_factory=list)
+
+
+@dataclass
+class ReportGroup:
+    imo: str
+    report_dt_raw: Any
+    form_identifier: str
+    main: dict[int, Any]
+    events: list[dict[int, Any]] = field(default_factory=list)
+
+    @property
+    def key(self) -> str:
+        return f"{self.imo}|{self.report_dt_raw}"
+
+
+@dataclass
+class BunkerRow:
+    imo: str
+    supplier: Any = None
+    port: Any = None
+    country: Any = None
+    fuel_grade: Any = None
+    delivery_dt_raw: Any = None
+    qty_ship: Any = None
+    qty_bdn: Any = None
+    density: Any = None
+    viscosity: Any = None
+    sulphur: Any = None
+
+    @property
+    def key(self) -> str:
+        return f"{self.imo}|{self.fuel_grade}|{_norm_date(self.delivery_dt_raw)}"
+
+
+@dataclass
+class WorkbookData:
+    reports: list[ReportGroup]
+    bunkers: list[BunkerRow]
+    imo: str | None
+    layout: TemplateLayout
 
 
 def _norm_date(v: Any) -> str:
@@ -73,88 +151,161 @@ def _norm_date(v: Any) -> str:
     return s
 
 
-@dataclass
-class ReportGroup:
-    imo: str
-    report_dt_raw: Any
-    form_identifier: str
-    main: dict[int, Any]
-    events: list[dict[int, Any]] = field(default_factory=list)
-
-    @property
-    def key(self) -> str:
-        return f"{self.imo}|{self.report_dt_raw}"
+def _row_cells(series) -> dict[int, Any]:
+    return {i: _clean(series.iloc[i]) for i in range(len(series))}
 
 
-@dataclass
-class BunkerRow:
-    imo: str
-    supplier: Any
-    port: Any
-    country: Any
-    fuel_grade: Any
-    delivery_dt_raw: Any
-    qty_ship: Any
-    qty_bdn: Any
-    density: Any
-    viscosity: Any
-    sulphur: Any
-
-    @property
-    def key(self) -> str:
-        return f"{self.imo}|{self.fuel_grade}|{_norm_date(self.delivery_dt_raw)}"
-
-
-def _find_sheet(xl, needle: str) -> str | None:
-    for name in xl.sheet_names:
+def _find_sheet(sheet_names: list[str], needle: str) -> str | None:
+    for name in sheet_names:
         if needle.lower() in name.lower():
             return name
     return None
 
 
-def read_workbook(path: Path):
-    """Return (reports, bunkers, file_imo, fuel_blocks). Reports are grouped and
-    ordered by Report Date/Time; event rows are ordered by event start time.
-    fuel_blocks is [(base_col, grade_label), ...] for the labelled blocks."""
+# --------------------------------------------------------------------------- #
+# Layout detection
+# --------------------------------------------------------------------------- #
+def _labels_of_row(raw, r: int) -> list[Any]:
+    row = raw.iloc[r]
+    return [_clean(row.iloc[c]) for c in range(raw.shape[1])]
+
+
+def build_template_layout(raw, colmap: dict) -> TemplateLayout:
+    keyc = colmap.get("key_columns") or {}
+    rdt_label = keyc.get("report_datetime", _D_REPORT_DT)
+    robstart_label = (colmap.get("fuel_block") or {}).get("robstart", _D_ROBSTART)
+
+    header_row = None
+    for r in range(min(_HEADER_SCAN_ROWS, len(raw))):
+        if any(_norm(l) == _norm(rdt_label) for l in _labels_of_row(raw, r) if l is not None):
+            header_row = r
+            break
+    if header_row is None:
+        raise ValueError(
+            f"Could not locate the template header row: no '{rdt_label}' cell found "
+            f"in the first {_HEADER_SCAN_ROWS} rows.")
+
+    labels = _labels_of_row(raw, header_row)
+    bases = [c for c, l in enumerate(labels)
+             if l is not None and _norm(l) == _norm(robstart_label)]
+    first_base = bases[0] if bases else raw.shape[1]
+
+    cols = ColumnIndex()
+    for c in range(first_base):
+        if labels[c] is not None:
+            cols.add(labels[c], c)
+
+    grade_labels = _labels_of_row(raw, header_row - 1) if header_row > 0 else []
+    blocks: list[FuelBlock] = []
+    for n, base in enumerate(bases):
+        end = bases[n + 1] if n + 1 < len(bases) else raw.shape[1]
+        grade = grade_labels[base] if base < len(grade_labels) else None
+        if grade is None:
+            continue                     # unlabelled/spare block -> ignored
+        bc = ColumnIndex()
+        for c in range(base, end):
+            if labels[c] is not None:
+                bc.add(labels[c], c)
+        blocks.append(FuelBlock(grade=str(grade).strip(), cols=bc))
+
+    return TemplateLayout(header_row=header_row, data_start=header_row + 1,
+                          cols=cols, fuel_blocks=blocks)
+
+
+def _build_bunker_layout(raw, colmap: dict) -> tuple[int, ColumnIndex]:
+    """(data_start, columns) for the Bunker sheet."""
+    bmap = colmap.get("bunker") or {}
+    delivery_label = bmap.get("delivery_datetime", "Delivery Date")
+
+    # locate the Delivery Date header cell
+    dcol = None
+    for r in range(min(_HEADER_SCAN_ROWS, len(raw))):
+        for c, l in enumerate(_labels_of_row(raw, r)):
+            if l is not None and (_norm(l) == _norm(delivery_label)
+                                  or _norm(delivery_label) in _norm(l)):
+                dcol = c
+                break
+        if dcol is not None:
+            break
+    if dcol is None:
+        raise ValueError(f"Bunker sheet: no '{delivery_label}' header found.")
+
+    # data starts at the first row whose Delivery Date cell holds a real date
+    data_start = None
+    for r in range(len(raw)):
+        v = _clean(raw.iloc[r].iloc[dcol])
+        if v is None:
+            continue
+        if hasattr(v, "date") or _norm_date(v) != _norm(v).replace(" ", ""):
+            if hasattr(v, "date") or re.search(r"\d{2,4}", str(v)):
+                data_start = r
+                break
+    if data_start is None:
+        data_start = min(len(raw), 4)
+
+    cols = ColumnIndex()
+    for c in range(raw.shape[1]):
+        label = None
+        for r in range(data_start):                 # most specific (lowest) header wins
+            v = _clean(raw.iloc[r].iloc[c])
+            if v is not None:
+                label = v
+        if label is not None:
+            cols.add(label, c)
+    return data_start, cols
+
+
+# --------------------------------------------------------------------------- #
+# Reading
+# --------------------------------------------------------------------------- #
+def read_workbook(path: Path, colmap: dict | None = None) -> WorkbookData:
+    """Parse a workbook. The file handle is always closed before returning, so the
+    caller can move/rename the file afterwards (Windows locks open handles)."""
     import pandas as pd
 
-    xl = pd.ExcelFile(path)
-    tmpl_name = _find_sheet(xl, "Vessel Report Template") or _find_sheet(xl, "template")
-    if tmpl_name is None:
-        raise ValueError(f"No 'Vessel Report Template' sheet in {path.name}")
-    raw = pd.read_excel(path, sheet_name=tmpl_name, header=None)
-    data = raw.iloc[TEMPLATE_DATA_START:].reset_index(drop=True)
+    colmap = colmap or {}
+    keyc = colmap.get("key_columns") or {}
+    imo_label = keyc.get("imo", "IMO Number")
+    rdt_label = keyc.get("report_datetime", _D_REPORT_DT)
+    fi_label = keyc.get("form_identifier", "Form Identifier")
+    ev_label = (colmap.get("events") or {}).get("event_type", _D_EVENT_TYPE)
+    ev_start_label = (colmap.get("events") or {}).get("startTime", "Event Start Date/Time")
 
-    # Fuel-grade labels from row 1, one per 17-col block.
-    fuel_blocks: list[tuple[int, str]] = []
-    if len(raw) > FUEL_LABEL_ROW:
-        row1 = raw.iloc[FUEL_LABEL_ROW]
-        for n in range(FUEL_BLOCK_COUNT):
-            base = FUEL_BLOCK_BASE + n * FUEL_BLOCK_WIDTH
-            label = _clean(row1.iloc[base]) if base < len(row1) else None
-            if label is not None:
-                fuel_blocks.append((base, str(label).strip()))
+    with pd.ExcelFile(path) as xl:
+        names = list(xl.sheet_names)
+        tmpl = _find_sheet(names, "Vessel Report Template") or _find_sheet(names, "template")
+        if tmpl is None:
+            raise ValueError(f"No 'Vessel Report Template' sheet in {path.name}")
+        raw = pd.read_excel(xl, sheet_name=tmpl, header=None)
+        bunker_sheet = _find_sheet(names, "Bunker")
+        braw = pd.read_excel(xl, sheet_name=bunker_sheet, header=None) if bunker_sheet else None
 
-    # file IMO = the single non-empty IMO value in the sheet
+    layout = build_template_layout(raw, colmap)
+    c_imo = layout.cols.col(imo_label)
+    c_rdt = layout.cols.col(rdt_label)
+    c_fi = layout.cols.col(fi_label)
+    c_ev = layout.cols.col(ev_label)
+    c_evs = layout.cols.col(ev_start_label)
+    if c_imo is None or c_rdt is None:
+        raise ValueError(f"Template is missing an '{imo_label}' or '{rdt_label}' column.")
+
+    data = raw.iloc[layout.data_start:].reset_index(drop=True)
+
+    def _imo_str(v: Any) -> str:
+        s = str(v).strip()
+        return s[:-2] if s.endswith(".0") else s
+
     file_imo: str | None = None
-    for _, r in data.iterrows():
-        v = _clean(r.iloc[IMO_COL])
-        if v is not None:
-            file_imo = str(v).strip()
-            if file_imo.endswith(".0"):
-                file_imo = file_imo[:-2]
-            break
-
     groups: dict[tuple, list[dict[int, Any]]] = {}
     order: list[tuple] = []
     for _, r in data.iterrows():
         cells = _row_cells(r)
-        imo, rdt = cells.get(IMO_COL), cells.get(RDT_COL)
+        imo, rdt = cells.get(c_imo), cells.get(c_rdt)
         if imo is None or rdt is None:
-            continue  # unidentifiable row: no key
-        imo_s = str(imo).strip()
-        if imo_s.endswith(".0"):
-            imo_s = imo_s[:-2]
+            continue                              # unidentifiable row: no key
+        imo_s = _imo_str(imo)
+        if file_imo is None:
+            file_imo = imo_s
         gkey = (imo_s, str(rdt))
         if gkey not in groups:
             groups[gkey] = []
@@ -164,42 +315,47 @@ def read_workbook(path: Path):
     reports: list[ReportGroup] = []
     for gkey in order:
         rows = groups[gkey]
-        mains = [c for c in rows if c.get(EVENT_TYPE_COL) is None]
-        events = [c for c in rows if c.get(EVENT_TYPE_COL) is not None]
-        main = mains[0] if mains else rows[0]  # fall back to first row if no blank-event row
-        events.sort(key=lambda c: str(c.get(EVENT_START_DT_COL) or ""))
+        mains = [c for c in rows if c_ev is None or c.get(c_ev) is None]
+        events = [c for c in rows if c_ev is not None and c.get(c_ev) is not None]
+        main = mains[0] if mains else rows[0]
+        if c_evs is not None:
+            events.sort(key=lambda c: str(c.get(c_evs) or ""))
         reports.append(ReportGroup(
-            imo=gkey[0], report_dt_raw=main.get(RDT_COL),
-            form_identifier=str(main.get(FI_COL) or "").strip(),
+            imo=gkey[0], report_dt_raw=main.get(c_rdt),
+            form_identifier=str(main.get(c_fi) if c_fi is not None else "" or "").strip(),
             main=main, events=events,
         ))
 
-    bunkers = _read_bunkers(path, xl, file_imo)
-    return reports, bunkers, file_imo, fuel_blocks
+    bunkers = _read_bunkers(braw, colmap, file_imo) if braw is not None else []
+    return WorkbookData(reports=reports, bunkers=bunkers, imo=file_imo, layout=layout)
 
 
-def _read_bunkers(path: Path, xl, file_imo: str | None) -> list[BunkerRow]:
-    import pandas as pd
-
-    name = _find_sheet(xl, "Bunker")
-    if name is None:
+def _read_bunkers(braw, colmap: dict, file_imo: str | None) -> list[BunkerRow]:
+    bmap = colmap.get("bunker") or {}
+    if braw is None or braw.empty:
         return []
-    raw = pd.read_excel(path, sheet_name=name, header=None)
+    data_start, cols = _build_bunker_layout(braw, colmap)
+
+    def lab(name: str, default: str) -> str:
+        return bmap.get(name, default)
+
     out: list[BunkerRow] = []
-    for i in range(BUNKER_DATA_START, len(raw)):
-        r = raw.iloc[i]
-
-        def c(idx):
-            return _clean(r.iloc[idx]) if idx < len(r) else None
-
-        grade, delivery = c(B_GRADE), c(B_DELIVERY)
+    for i in range(data_start, len(braw)):
+        cells = _row_cells(braw.iloc[i])
+        grade = cols.value(cells, lab("fuel_grade", "Fuel Grade"))
+        delivery = cols.value(cells, lab("delivery_datetime", "Delivery Date"))
         if grade is None or delivery is None:
-            continue  # not a real delivery row
+            continue                              # not a real delivery row
         out.append(BunkerRow(
             imo=str(file_imo or "").strip(),
-            supplier=c(B_SUPPLIER), port=c(B_PORT), country=c(B_COUNTRY),
+            supplier=cols.value(cells, lab("supplier", "Supplier")),
+            port=cols.value(cells, lab("port", "Port")),
+            country=cols.value(cells, lab("country", "Country")),
             fuel_grade=grade, delivery_dt_raw=delivery,
-            qty_ship=c(B_QTY_SHIP), qty_bdn=c(B_QTY_BDN),
-            density=c(B_DENSITY), viscosity=c(B_VISCOSITY), sulphur=c(B_SULPHUR),
+            qty_ship=cols.value(cells, lab("qty_ship", "Ship")),
+            qty_bdn=cols.value(cells, lab("qty_bdn", "BDN")),
+            density=cols.value(cells, lab("density", "Density")),
+            viscosity=cols.value(cells, lab("viscosity", "Viscosity")),
+            sulphur=cols.value(cells, lab("sulphur", "Sulphur")),
         ))
     return out

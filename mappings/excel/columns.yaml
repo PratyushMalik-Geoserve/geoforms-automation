@@ -1,124 +1,169 @@
 # ============================================================================
 #  Excel template  ->  form field mapping   (shared across all Excel vessels)
-#  Column numbers are 0-based indices into the `Vessel Report Template` sheet
-#  (row 0 = title, rows 1-2 = headers, data from row 3). All scalar values are
-#  taken from a report's MAIN row (the one with a blank Event Type).
 #
-#  Derived from the workbook's own `DB_Mapping` sheet + the form field names in
-#  the vessel HTML. A field is only written if the target form actually has it,
-#  so this is a superset across Noon / Arrival / Departure.
+#  Everything is addressed by the sheet's HEADER NAME, never by column position,
+#  so adding / removing / reordering columns for another vessel keeps working.
+#  Matching is case- and punctuation-insensitive with a unique-containment
+#  fallback, so 'Density' still matches a 'Density (MT/m3)' header.
 #
-#  Selects are snapped to their form options automatically; datetime, location,
-#  lat/long and the fuel/event tables are handled in code (excel/mapping.py).
+#  Scalar values are read from a report's MAIN row (the one with a blank Event
+#  Type). Derived from the workbook's own `DB_Mapping` sheet + the form field
+#  names in the vessel HTML. A field is only written if the target form actually
+#  has it, so this is a superset across Noon / Arrival / Departure.
 # ============================================================================
 
-# form_field -> template column index. Plain scalars (snapped if the field is a
-# select). Identity fields (IMO/name/code) come from the form HTML metadata, so
-# they are intentionally absent here.
+# Columns used to identify, group and route a report.
+key_columns:
+  imo: "IMO Number"
+  report_datetime: "Report Date/Time"     # also locates the header row
+  form_identifier: "Form Identifier"
+  location: "Location"                    # 'N' -> At Sea, 'S' -> In Port
+
+# form_field -> template column name. Selects are snapped to their form options.
 scalars:
-  voyagenumber: 3
-  port: 4
-  latitude: 16          # already a DMS string in the sheet -> passed through
-  longitude: 17
-  withiniceedge: 18
-  refugeportcall: 19
-  vesselcondition: 21
-  mainremarks: 22
-  cpspeed: 23
-  observeddistancesincelastreport: 24
-  enginedistance: 25
-  distbyspeedlognm: 26
-  slip: 27
-  mainenginehrs: 28
-  steaminghours: 29
-  reportedspeed: 30
-  averagekw: 33
-  meoutput: 34
-  fwgeneratorhours: 35
-  avgcargotemp: 36
-  heading: 37
-  auxboilerhours: 38
-  Incineratorhours: 39
-  fwddraft: 40
-  aftdraft: 41
-  meandraft: 42
-  cargoonboard: 43
-  dwt: 44
-  displacement: 45
-  milesinseca: 46
-  watertype: 47
-  metorque: 48
-  metchrgrrpm: 49
-  meaircoolerairtempindegc: 50
-  meaircoolerairtempoutdegc: 51
-  meaircoolerwatertempin: 52
-  meaircoolerwatertempout: 53
-  dropafteraircooler: 54
-  scavengeairpressuremmwg: 55       # sheet is 'bar' -> converted to mmWg (see scalar_scale)
-  egbexhgastempin: 56
-  egbexhgastempoutdegc: 57
-  fueltempatflowmeter: 58
-  aeseaload: 59
-  sterntubelublosttosealtr: 60
-  robhightbncylinderoilltr: 61
-  roblowtbncylinderoilltr: 62
-  robmecrankcaseluboil: 63
-  robaeluboilltr: 64
-  totalbilgewatertankrobcubm: 65
-  totalbilgewatertankcontentofmax: 66
-  totalsludgetankcontentofmax: 67
-  totalsludgetankrobcubm: 68
-  airtemp: 69
-  seatemp: 70
-  barpressure: 71
-  mainwindforce: 72
-  winddirection: 73
-  swell: 74
-  swellheight: 75
-  swelldirection: 76
-  mainseastate: 77
-  seaheight: 78
-  seadirection: 79
-  twentyfourhrsotherconstypereasonduration: 88
-  scrubberinoperation: 89
-  slopsrob: 90
-  slopswater: 91
-  freshwaterreceived: 92
-  dailyfwproduction: 93
-  charterercleaningchemicalsrob: 94
-  slopsoil: 95
-  freshwaterrob: 96
-  charterercleaningkitonboard: 97
-  firstname: 98
-  lastname: 99
+  voyagenumber: "Voyage No"
+  port: "Port"
+  latitude: "Latitude"                    # already a DMS string -> passed through
+  longitude: "Longitude"
+  withiniceedge: "Within Ice Edge"
+  refugeportcall: "Refuge Port Call"
+  vesselcondition: "Vessel Condition"
+  mainremarks: "Remarks"
+  cpspeed: "CP Speed"
+  observeddistancesincelastreport: "Observed Distance"
+  enginedistance: "Engine Distance"
+  distbyspeedlognm: "Dist By Speed Log"
+  slip: "Slip"
+  mainenginehrs: "Main Engine Hrs"
+  steaminghours: "Steaming Hrs"
+  reportedspeed: "Obs Speed"
+  averagekw: "Average KW"
+  meoutput: "ME Output %"
+  fwgeneratorhours: "Gen FW Hrs"
+  avgcargotemp: "Avg Cargo Temp (°C)"
+  heading: "Heading"
+  auxboilerhours: "Aux Boiler Hrs"
+  Incineratorhours: "Incinerator Hrs"
+  fwddraft: "FWD Draft (m)"
+  aftdraft: "AFT Draft (m)"
+  meandraft: "MID Draft (m)"
+  cargoonboard: "Cargo Quantity (MT)"
+  dwt: "DWT (MT)"
+  displacement: "Displacement (MT)"
+  milesinseca: "Miles in SECA"
+  watertype: "Water Type"
+  metorque: "Torque (kNm)"
+  metchrgrrpm: "Turbocharger RPM"
+  meaircoolerairtempindegc: "Air Cooler Temp In (°C)"
+  meaircoolerairtempoutdegc: "Air Cooler Temp Out (°C)"
+  meaircoolerwatertempin: "Water In Air Cooler In (°C)"
+  meaircoolerwatertempout: "Water In Air Cooler Out (°C)"
+  dropafteraircooler: "Drop After Air Cooler (°C)"
+  scavengeairpressuremmwg: "Scavenge Air Pressure (bar)"   # converted, see scalar_scale
+  egbexhgastempin: "Exhaust Gas Temp In (°C)"
+  egbexhgastempoutdegc: "Exhaust Gas Temp Out (°C)"
+  fueltempatflowmeter: "Fuel Temp At Flow Meter (°C)"
+  aeseaload: "Aux Eng Sea Load (KW)"
+  sterntubelublosttosealtr: "Stern Tube Lub Lost To Sea (L)"
+  robhightbncylinderoilltr: "ROB High TBN Cylinder Oil (L)"
+  roblowtbncylinderoilltr: "ROB Low TBN Cylinder Oil (L)"
+  robmecrankcaseluboil: "ROB Crankcase Lub Oil (L)"
+  robaeluboilltr: "ROB Aux Lub Oil (L)"
+  totalbilgewatertankrobcubm: "Total Bilge Water ROB (m³)"
+  totalbilgewatertankcontentofmax: "Bilge Water Tank Level (% max)"
+  totalsludgetankcontentofmax: "Sludge Tank Level (% max)"
+  totalsludgetankrobcubm: "Total Sludge ROB (m³)"
+  airtemp: "Air Temp (°C)"
+  seatemp: "Sea Temp (°C)"
+  barpressure: "Baro Pressure (mbar)"
+  mainwindforce: "Wind Force (Beaufort)"
+  winddirection: "Wind Direction"
+  swell: "Swell (Douglas)"
+  swellheight: "Swell Height (m)"
+  swelldirection: "Swell Direction"
+  mainseastate: "Sea State (Douglas)"
+  seaheight: "Sea Height (m)"
+  seadirection: "Sea Direction"
+  twentyfourhrsotherconstypereasonduration: "24Hr Other Consumption Details"
+  scrubberinoperation: "Scrubber In Operation"
+  slopsrob: "Slops ROB (m³)"
+  slopswater: "Slops Water (m³)"
+  freshwaterreceived: "Fresh Water Received (MT)"
+  dailyfwproduction: "Daily FW Production"
+  charterercleaningchemicalsrob: "Charterer Cleaning Chemicals ROB"
+  slopsoil: "Slops Oil (m³)"
+  freshwaterrob: "Fresh Water ROB (MT)"
+  charterercleaningkitonboard: "Charterer Cleaning Kit Onboard"
+  firstname: "Officer First Name"
+  lastname: "Officer Last Name"
 
 # Unit conversions applied to a scalar's numeric value before it is written
-# (form_field -> multiplier). Rounded to 1 decimal.
+# (form_field -> multiplier). Result rounded to 1 decimal.
 scalar_scale:
   scavengeairpressuremmwg: 10197.16   # bar -> mmWg (1 bar = 10197.16 mmH2O)
 
-# Datetime fields: parsed from 'dd-mm-yyyy HH:MM[:SS]+HH:MM' -> form ISO
+# Datetime fields: parsed from 'dd-mm-yyyy HH:MM[:SS][+HH:MM]' -> form ISO
 # 'YYYY-MM-DDThh:mm:ss±HH:MM'.
 datetimes:
-  reporttime: 8
-  sbeengineatberth: 10
+  reporttime: "Report Date/Time"
+  sbeengineatberth: "SBE At Berth"
 
-# Location: 'N' -> At Sea, 'S' -> In Port. Also selects the at-sea vs in-port
-# fuel/event tables for a Noon report.
-location_col: 5
-
-# Upcoming-ports table: one row from these columns (emitted only if non-empty).
+# Upcoming-ports table: one row from these columns ('eta' is treated as a datetime).
 upcoming_ports:
-  upcomingport: 11
-  via: 12
-  eta: 13
-  distancetogo: 14
-  projectedspeed: 15
+  upcomingport: "Upcoming Port"
+  via: "Via"
+  eta: "ETA"
+  distancetogo: "Distance To Go"
+  projectedspeed: "Projected Speed"
+
+# Per-event table columns (one row per EVENT row of the report). The keys are the
+# form's field names inside atsea/inporteventrobdetails.
+events:
+  event_type: "Event Type"                       # also marks a row as an EVENT row
+  observeddistance: "Event Obs Distance (NM)"
+  startTime: "Event Start Date/Time"
+  endTime: "Event End Date/Time"
+  startlatitude: "Event Start Latitude"
+  startlongitude: "Event Start Longitude"
+  endlatitude: "Event End Latitude"
+  endlongitude: "Event End Longitude"
+
+# Repeating fuel-grade blocks. Each block is located by its 'robstart' header;
+# the grade label is read from the row above, and the block spans to the next one.
+# Used for BOTH the report-level fuel table (main row) and the nested per-event
+# fuel table (event rows).
+fuel_block:
+  robstart: "Start (MT)"          # marks the start of each fuel-grade block
+  remaining: "Remaining (MT)"
+  uses:                           # form field -> column name ("used for" machinery)
+    propulsion: "Propulsion (MT)"
+    maneuver: "Manoeuvring (MT)"
+    generator: "Generator (MT)"
+    loaddischarge: "L/D (MT)"
+    deballast: "Deballast (MT)"
+    igs: "IGS (MT)"
+    boiler: "Boiler (MT)"
+    incinerator: "Incinerator (MT)"
+    cargoheating: "Cargo Heating (MT)"
+    tankcleaning: "Tank Cleaning (MT)"
+    others: "Others (MT)"
+
+# Bunker reports sheet. Each column is named by its most specific header cell
+# ('Ship' / 'BDN' sit under a shared 'Qty Received (MT)' heading).
+bunker:
+  supplier: "Supplier"
+  port: "Port"
+  country: "Country"
+  fuel_grade: "Fuel Grade"
+  delivery_datetime: "Delivery Date"    # also locates where the data rows start
+  qty_ship: "Ship"                      # vessel's measured figure (not sent)
+  qty_bdn: "BDN"                        # BDN figure -> quantitylifted
+  density: "Density"                    # MT/m3 -> kg/m3 (x1000) when written
+  viscosity: "Viscosity"                # mm2/s == cSt, passed through
+  sulphur: "Sulphur"                    # %, passed through
 
 # NOT mapped (values ignored):
-#   6  Start of Sea Passage      -> Voyages table only, not in the form object
-#   7  End of Sea Passage        -> Voyages table only
-#   20 Operation                 -> no form field
-#   31 ME Counter                -> no matching field in the BOYNE form (the form's
-#                                    'Main Engine Hrs' takes the Excel Main Engine Hrs, col 28)
-#   32 Average Speed             -> the form auto-calculates it in the reported-speed field
+#   Start of Sea Passage / End of Sea Passage -> Voyages table only, not in the form
+#   Operation                                 -> no form field
+#   ME Counter                                -> no matching field in the BOYNE form
+#   Average Speed                             -> the form auto-calculates it

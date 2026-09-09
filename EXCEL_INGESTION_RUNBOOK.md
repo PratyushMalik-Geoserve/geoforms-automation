@@ -104,6 +104,8 @@ either schedule it a few times a day, or add a folder-watch trigger on
 | All rows show as "already sent" | Their keys are in `state/<key>.json`. Expected on a re-run; clear specific keys to resend. |
 | `Graph sendMail failed [4xx/5xx]` | Same as the API path — the send is retried with backoff; the key is only recorded after a real success, so no duplicate send. |
 | File didn't move to `excel_ingested/` | Only `--send` runs move it, and only after all rows are processed without an abort. Dry runs never move it. |
+| `NOTE: all sends above SUCCEEDED ... file could not be moved` | The emails went out and are recorded in state; only the file move failed (e.g. the workbook is open in Excel). Close it and move/delete it by hand — re-running is safe, everything already sent is skipped. |
+| Want a line per report | Add `--verbose`; otherwise a progress line prints every 25 items. |
 | Report Date/Time not parsing | Expected format `dd-mm-yyyy HH:MM+HH:MM` (offset included). Fix the cell and re-run. |
 
 ---

@@ -125,8 +125,21 @@ see §5.4.
 
 ### 5.2 Scalar column mapping
 The full template-column → form-field map lives in `mappings/excel/columns.yaml`
-(derived from the workbook's own **`DB_Mapping`** sheet), all from the **main
-row**. Highlights:
+(derived from the workbook's own **`DB_Mapping`** sheet), all read from the
+**main row**.
+
+**Columns are addressed by header NAME, never by position** — so adding,
+removing or reordering columns for another vessel keeps working. Matching is
+case/punctuation-insensitive with a unique-containment fallback (`Density`
+matches a `Density (MT/m³)` header). The layout is discovered per file:
+- the header row is found by locating the `Report Date/Time` label;
+- each fuel-grade block is found by locating a `Start (MT)` header, with its
+  grade read from the row above and its span running to the next block — so a
+  vessel with more (or differently ordered) fuel grades needs no code change;
+- the Bunker sheet's data start is found by the first real date in the
+  `Delivery Date` column, each column named by its most specific header cell.
+
+Highlights:
 - **Report Date/Time** → `reporttime` (already carries a `+HH:MM` offset).
 - **Position** (lat/long DMS strings), drafts, DWT, displacement, weather, oils
   and water ROB, remarks, officer name (`firstname`/`lastname`) → their form
@@ -204,7 +217,14 @@ python -m geoforms ingest --file excel_new\Boyne_Vessel_Reports....xlsx --send
 
 # Process every file waiting in excel_new\:
 python -m geoforms ingest --all --send
+
+# A line per report/bunker instead of periodic progress:
+python -m geoforms ingest --all --send --verbose
 ```
+
+Each run prints what it is about to do (new vs already-sent), then a progress
+line every 25 items, any `[HELD ]` / `[FAIL ]` lines as they happen, and a
+closing summary. Sends are recorded in state the moment each one succeeds.
 
 On a successful `--send`, the file moves to `excel_ingested/`. See
 `EXCEL_INGESTION_RUNBOOK.md` for first-time setup, scheduling, and

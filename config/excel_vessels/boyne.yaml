@@ -16,5 +16,6 @@ form_html: "forms/GeoPerform-BOYNE.html"
 
 # The form fuelType options this vessel actually uses. A bunker/report fuel name
 # is resolved (via mappings/excel/fuel_aliases.yaml) to the first candidate that
-# appears in this list. Boyne burns one distillate grade.
-fuel_types: [LSMGO]
+# appears in this list. The two VLSFO viscosity bands have separate alias groups,
+# so each maps to its own option rather than collapsing onto the first.
+fuel_types: [LSMGO, VLSFO (<=20 CST), VLSFO (>20 CST)]

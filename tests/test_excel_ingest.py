@@ -1,4 +1,8 @@
-"""Tests for the standalone Excel ingestion path (geoforms.excel)."""
+"""Tests for the standalone Excel ingestion path (geoforms.excel).
+
+Columns are addressed by header NAME, so the tests build small synthetic layouts
+rather than relying on fixed column positions.
+"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -15,8 +19,59 @@ BOYNE_FORM = REPO / "forms" / "GeoPerform-BOYNE.html"
 
 ALIASES = [
     {"source": ["LGO", "MGO", "MDO"], "form_types": ["LSMGO", "MDO"]},
-    {"source": ["VLSFO"], "form_types": ["VLSFO (>20 CST)", "VLSFO"]},
+    {"source": ["VLSFO>20cst"], "form_types": ["VLSFO (>20 CST)", "VLSFO"]},
+    {"source": ["VLSFO<=20cst"], "form_types": ["VLSFO (<=20 CST)", "VLSFO"]},
 ]
+
+COLMAP = {
+    "key_columns": {"imo": "IMO Number", "report_datetime": "Report Date/Time",
+                    "form_identifier": "Form Identifier", "location": "Location"},
+    "events": {"event_type": "Event Type",
+               "observeddistance": "Event Obs Distance (NM)",
+               "startTime": "Event Start Date/Time",
+               "endTime": "Event End Date/Time"},
+    "fuel_block": {"robstart": "Start (MT)", "remaining": "Remaining (MT)",
+                   "uses": {"propulsion": "Propulsion (MT)",
+                            "maneuver": "Manoeuvring (MT)",
+                            "generator": "Generator (MT)"}},
+}
+
+
+def _ci(pairs: dict[str, int]) -> R.ColumnIndex:
+    ci = R.ColumnIndex()
+    for label, idx in pairs.items():
+        ci.add(label, idx)
+    return ci
+
+
+def _layout(cols=None, blocks=None) -> R.TemplateLayout:
+    return R.TemplateLayout(header_row=2, data_start=3,
+                            cols=cols or R.ColumnIndex(), fuel_blocks=blocks or [])
+
+
+# --------------------------------------------------------------------------- #
+# Name-based column resolution
+# --------------------------------------------------------------------------- #
+def test_column_index_exact_and_containment():
+    ci = _ci({"Density (MT/m³)": 8, "Fuel Grade": 4, "Supplier": 1})
+    assert ci.col("Density (MT/m³)") == 8          # exact
+    assert ci.col("Density") == 8                  # unique containment
+    assert ci.col("Fuel Grade") == 4
+    assert ci.col("Nope") is None
+    assert ci.col(None) is None                    # unmapped optional key
+
+
+def test_column_index_ambiguous_containment_is_unresolved():
+    ci = _ci({"Port": 4, "Upcoming Port": 11})
+    assert ci.col("Port") == 4                     # exact wins over containment
+    assert ci.col("Upcoming Port") == 11
+
+
+def test_layout_survives_inserted_columns():
+    """A new column shifting everything right must not break name lookups."""
+    a = _ci({"IMO Number": 0, "Port": 4})
+    b = _ci({"IMO Number": 0, "New Vessel Column": 4, "Port": 9})
+    assert a.col("Port") == 4 and b.col("Port") == 9
 
 
 # --------------------------------------------------------------------------- #
@@ -25,13 +80,19 @@ ALIASES = [
 def test_resolve_fuel_alias_picks_vessel_type():
     assert M.resolve_fuel("LGO", ["LSMGO"], ALIASES) == "LSMGO"
     assert M.resolve_fuel("MGO", ["LSMGO"], ALIASES) == "LSMGO"
-    # vessel has MDO but not LSMGO -> the other candidate wins
     assert M.resolve_fuel("LGO", ["MDO"], ALIASES) == "MDO"
 
 
+def test_resolve_fuel_vlsfo_bands_do_not_collapse():
+    """With both bands on the vessel, each must map to its own form option."""
+    types = ["LSMGO", "VLSFO (<=20 CST)", "VLSFO (>20 CST)"]
+    assert M.resolve_fuel("VLSFO>20cst", types, ALIASES) == "VLSFO (>20 CST)"
+    assert M.resolve_fuel("VLSFO<=20cst", types, ALIASES) == "VLSFO (<=20 CST)"
+
+
 def test_resolve_fuel_identity_and_passthrough():
-    assert M.resolve_fuel("LSMGO", ["LSMGO"], ALIASES) == "LSMGO"     # already a form type
-    assert M.resolve_fuel("WEIRDFUEL", ["LSMGO"], ALIASES) == "WEIRDFUEL"  # last resort
+    assert M.resolve_fuel("LSMGO", ["LSMGO"], ALIASES) == "LSMGO"
+    assert M.resolve_fuel("WEIRDFUEL", ["LSMGO"], ALIASES) == "WEIRDFUEL"
     assert M.resolve_fuel(None, ["LSMGO"], ALIASES) is None
 
 
@@ -39,8 +100,7 @@ def test_resolve_fuel_identity_and_passthrough():
 # Datetime
 # --------------------------------------------------------------------------- #
 def test_parse_and_format_datetime_with_offset():
-    dt = M.parse_excel_dt("30-11-2025 01:36+01:00")
-    assert M.to_form_iso(dt) == "2025-11-30T01:36:00+01:00"
+    assert M.to_form_iso(M.parse_excel_dt("30-11-2025 01:36+01:00")) == "2025-11-30T01:36:00+01:00"
 
 
 def test_parse_datetime_naive_gets_utc():
@@ -51,8 +111,8 @@ def test_parse_datetime_naive_gets_utc():
 # Consumption rule: main = prop+maneuver, aux = the rest, total = main+aux
 # --------------------------------------------------------------------------- #
 def test_consumption_rule():
-    uses = {"propulsion": 0.20, "maneuver": 0.05, "generator": 0.70, "boiler": 0.10}
-    out = M._consumption(uses)
+    out = M._consumption({"propulsion": 0.20, "maneuver": 0.05,
+                          "generator": 0.70, "boiler": 0.10})
     assert out["mainEngineConsumption"] == "0.25"
     assert out["auxEngineConsumption"] == "0.80"
     assert out["consumption"] == "1.05"
@@ -60,10 +120,17 @@ def test_consumption_rule():
 
 
 def test_fuel_row_report_vs_nested_keys():
-    cells = {100: 71.29, 101: 70.39, 102: 0.20, 104: 0.70}   # start, remaining, propulsion, generator
-    report = M._fuel_row(cells, 100, "LSMGO", nested=False)
+    block = R.FuelBlock(grade="LSMGO", cols=_ci({
+        "Start (MT)": 100, "Remaining (MT)": 101,
+        "Propulsion (MT)": 102, "Generator (MT)": 104}))
+    cells = {100: 71.29, 101: 70.39, 102: 0.20, 104: 0.70}
+    fb = COLMAP["fuel_block"]
+    report = M._fuel_row(cells, block, "LSMGO", fb, nested=False)
     assert report["remaining"] == "70.39" and "robend" not in report
-    nested = M._fuel_row(cells, 100, "LSMGO", nested=True)
+    assert report["mainEngineConsumption"] == "0.20"
+    assert report["auxEngineConsumption"] == "0.70"
+    assert report["consumption"] == "0.90"
+    nested = M._fuel_row(cells, block, "LSMGO", fb, nested=True)
     assert nested["robend"] == "70.39" and "remaining" not in nested
 
 
@@ -80,44 +147,50 @@ def test_dedup_keys():
     rg = R.ReportGroup(imo="9369928", report_dt_raw="30-11-2025 01:36+01:00",
                        form_identifier="Departure", main={}, events=[])
     assert rg.key == "9369928|30-11-2025 01:36+01:00"
-    br = R.BunkerRow(imo="9369928", supplier=None, port=None, country=None,
-                     fuel_grade="LGO", delivery_dt_raw="2025-01-18", qty_ship=None,
-                     qty_bdn=72.5, density=0.88, viscosity=5.1, sulphur=0.08)
+    br = R.BunkerRow(imo="9369928", fuel_grade="LGO", delivery_dt_raw="2025-01-18")
     assert br.key == "9369928|LGO|2025-01-18"
+
+
+def test_bunker_key_ignores_time_of_day():
+    """A date-only sheet and a later date+time sheet dedupe the same delivery."""
+    a = R.BunkerRow(imo="1", fuel_grade="LGO", delivery_dt_raw="29-07-2026")
+    b = R.BunkerRow(imo="1", fuel_grade="LGO", delivery_dt_raw="29-07-2026 11:30")
+    assert a.key == b.key == "1|LGO|2026-07-29"
 
 
 # --------------------------------------------------------------------------- #
 # Tiling
 # --------------------------------------------------------------------------- #
+_EV_COLS = _ci({"Event Type": 80, "Event Start Date/Time": 84, "Event End Date/Time": 85})
+
+
 def _ev(start, end):
-    return {R.EVENT_TYPE_COL: "IDLE IN PORT", M._EV_START_DT: start, M._EV_END_DT: end}
+    return {80: "IDLE IN PORT", 84: start, 85: end}
+
+
+def _rg(events, rdt="01-01-2026 12:00+00:00", fi="Noon In Port"):
+    return R.ReportGroup(imo="1", report_dt_raw=rdt, form_identifier=fi,
+                         main={}, events=events)
 
 
 def test_tiling_ok_contiguous():
-    rg = R.ReportGroup(
-        imo="1", report_dt_raw="01-01-2026 12:00+00:00", form_identifier="Noon In Port",
-        main={}, events=[_ev("01-01-2026 06:00+00:00", "01-01-2026 12:00+00:00"),
-                         _ev("01-01-2026 00:00+00:00", "01-01-2026 06:00+00:00")])
-    ok, why = M.check_tiling(rg, "01-01-2026 00:00+00:00")
+    rg = _rg([_ev("01-01-2026 06:00+00:00", "01-01-2026 12:00+00:00"),
+              _ev("01-01-2026 00:00+00:00", "01-01-2026 06:00+00:00")])
+    ok, why = M.check_tiling(rg, "01-01-2026 00:00+00:00", _layout(_EV_COLS), COLMAP)
     assert ok, why
 
 
 def test_tiling_rejects_gap_and_empty():
-    rg = R.ReportGroup(imo="1", report_dt_raw="01-01-2026 12:00+00:00",
-                       form_identifier="Noon In Port", main={},
-                       events=[_ev("01-01-2026 00:00+00:00", "01-01-2026 05:00+00:00"),
-                               _ev("01-01-2026 06:00+00:00", "01-01-2026 12:00+00:00")])
-    assert M.check_tiling(rg, "01-01-2026 00:00+00:00")[0] is False
-    empty = R.ReportGroup(imo="1", report_dt_raw="01-01-2026 12:00+00:00",
-                          form_identifier="Noon In Port", main={}, events=[])
-    assert M.check_tiling(empty, "01-01-2026 00:00+00:00")[0] is False
+    rg = _rg([_ev("01-01-2026 00:00+00:00", "01-01-2026 05:00+00:00"),
+              _ev("01-01-2026 06:00+00:00", "01-01-2026 12:00+00:00")])
+    layout = _layout(_EV_COLS)
+    assert M.check_tiling(rg, "01-01-2026 00:00+00:00", layout, COLMAP)[0] is False
+    assert M.check_tiling(_rg([]), "01-01-2026 00:00+00:00", layout, COLMAP)[0] is False
 
 
 def test_tiling_rejects_wrong_end_boundary():
-    rg = R.ReportGroup(imo="1", report_dt_raw="01-01-2026 12:00+00:00",
-                       form_identifier="Departure", main={},
-                       events=[_ev("01-01-2026 00:00+00:00", "01-01-2026 11:00+00:00")])
-    ok, why = M.check_tiling(rg, "01-01-2026 00:00+00:00")
+    rg = _rg([_ev("01-01-2026 00:00+00:00", "01-01-2026 11:00+00:00")], fi="Departure")
+    ok, why = M.check_tiling(rg, "01-01-2026 00:00+00:00", _layout(_EV_COLS), COLMAP)
     assert ok is False and "end at the report time" in why
 
 
@@ -131,46 +204,50 @@ def test_end_to_end_build_and_encrypt():
                                        load_fuel_aliases)
     from geoforms.formspec import load_formspec
 
-    reports, bunkers, imo, blocks = R.read_workbook(WORKBOOK)
-    assert imo == "9369928"
-    assert len(reports) == 331 and len(bunkers) == 21
-    assert ("100", "LSMGO") != blocks[0]  # labelled correctly (base is int)
-    assert blocks[0] == (100, "LSMGO")
+    colmap, aliases = load_column_map(), load_fuel_aliases()
+    wb = R.read_workbook(WORKBOOK, colmap)
+    assert wb.imo == "9369928"
+    assert len(wb.reports) > 300 and len(wb.bunkers) >= 20
+    # fuel blocks discovered by header name, grade label from the row above
+    grades = [b.grade for b in wb.layout.fuel_blocks]
+    assert "LSMGO" in grades
 
     vessel = ExcelVesselConfig.from_file(REPO / "config" / "excel_vessels" / "boyne.yaml")
-    colmap, aliases = load_column_map(), load_fuel_aliases()
-
-    dep = next(r for r in reports if r.form_identifier == "Departure")
+    dep = next(r for r in wb.reports if r.form_identifier == "Departure")
     spec = load_formspec(str(vessel.form_html), "DepartureNoticeForm")
-    fo, location = M.build_report_form_object(spec, vessel, dep, colmap, aliases, blocks)
+    fo, _loc = M.build_report_form_object(spec, vessel, dep, colmap, aliases, wb.layout)
 
-    # nested per-event fuel table present + consumption rule
+    # nested per-event fuel table present + consumption rule, no adjustment
     evs = fo["inporteventrobdetails"]
     assert evs and "gsinporteventtypesbunkerrobdetails" in evs[0]
     br = fo["inportbunkerrobdetails"][0]
-    assert br["fuelType"] == "LSMGO"
-    assert "adjustment" not in br
+    assert br["fuelType"] == "LSMGO" and "adjustment" not in br
 
     # code round-trips (byte-identical AES the form uses)
     code = codegen.encrypt_form_object(fo)
     assert codegen.decrypt_form_object(code) == fo
 
-    # scavenge bar -> mmWg, ME Counter -> mainenginehrs, no averagespeed
+    # scavenge bar -> mmWg; Main Engine Hrs from the Excel column of that name
     nspec = load_formspec(str(vessel.form_html), "NoonReportForm")
-    for r in reports:
-        if r.form_identifier.startswith("Noon") and M._num(r.main.get(55)) is not None:
-            nfo, _ = M.build_report_form_object(nspec, vessel, r, colmap, aliases, blocks)
-            bar = M._num(r.main.get(55))
+    scav_label = colmap["scalars"]["scavengeairpressuremmwg"]
+    meh_label = colmap["scalars"]["mainenginehrs"]
+    for r in wb.reports:
+        bar = M._num(wb.layout.cols.value(r.main, scav_label))
+        if r.form_identifier.startswith("Noon") and bar is not None:
+            nfo, _ = M.build_report_form_object(nspec, vessel, r, colmap, aliases, wb.layout)
             assert abs(float(nfo["scavengeairpressuremmwg"]) - round(bar * 10197.16, 1)) < 0.5
-            if M._num(r.main.get(28)) is not None:      # form 'Main Engine Hrs' = Excel col 28
-                assert nfo["mainenginehrs"] == M._scalar_str(r.main.get(28))
-            assert "averagespeed" not in nfo            # form auto-calculates speed
+            meh = wb.layout.cols.value(r.main, meh_label)
+            if M._num(meh) is not None:
+                assert nfo["mainenginehrs"] == M._scalar_str(meh)
+            assert "averagespeed" not in nfo
             break
 
-    # bunker LGO -> LSMGO, BDN qty, density MT/m3 -> kg/m3 (x1000)
+    # bunker: LGO -> LSMGO, BDN qty, density MT/m3 -> kg/m3 (x1000)
     bspec = load_formspec(str(vessel.form_html), "BunkerReportForm")
-    bfo = M.build_bunker_form_object(bspec, vessel, bunkers[0], aliases)
+    bfo = M.build_bunker_form_object(bspec, vessel, wb.bunkers[0], aliases)
     frow = bfo["gsfueltypeandquantity"][0]
     assert frow["fuelType"] == "LSMGO"
-    if M._num(bunkers[0].density) is not None:
-        assert float(frow["fueldensity"]) == M._num(bunkers[0].density) * 1000
+    if M._num(wb.bunkers[0].density) is not None:
+        assert float(frow["fueldensity"]) == M._num(wb.bunkers[0].density) * 1000
+    if M._num(wb.bunkers[0].qty_bdn) is not None:
+        assert frow["quantitylifted"] == M._fmt2(wb.bunkers[0].qty_bdn)

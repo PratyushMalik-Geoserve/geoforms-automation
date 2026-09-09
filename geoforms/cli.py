@@ -235,11 +235,13 @@ def cmd_ingest(args) -> int:
 
     settings = load_settings()
     send = bool(args.send)          # default: dry-run
+    verbose = getattr(args, "verbose", False)
     try:
         if args.all:
-            summaries = run_all(send=send, settings=settings)
+            summaries = run_all(send=send, settings=settings, verbose=verbose)
         else:
-            summaries = [run_file(Path(args.file), send=send, settings=settings)]
+            summaries = [run_file(Path(args.file), send=send, settings=settings,
+                                  verbose=verbose)]
     except Exception as e:
         print(f"[FAIL] {e}", flush=True)
         if args.debug:
@@ -329,6 +331,8 @@ def build_parser() -> argparse.ArgumentParser:
     src = ing.add_mutually_exclusive_group(required=True)
     src.add_argument("--file", help="path to one .xlsx workbook (one vessel per file)")
     src.add_argument("--all", action="store_true", help="process every .xlsx in excel_new/")
+    ing.add_argument("--verbose", "-v", action="store_true",
+                     help="print a line per report/bunker instead of periodic progress")
     g3 = ing.add_mutually_exclusive_group()
     g3.add_argument("--dry-run", action="store_true", help="build + write .eml, do NOT send (default)")
     g3.add_argument("--send", action="store_true", help="send via Microsoft Graph")

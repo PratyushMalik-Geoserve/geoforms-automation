@@ -2,6 +2,9 @@
 bunker row. Mirrors the exact table/field shapes the API path emits, so the
 resulting code is identical to a browser submission.
 
+All template columns are addressed by HEADER NAME via the workbook's resolved
+`TemplateLayout` (see reader.py) — never by position.
+
 Consumption rule (per requirement):
     main  = Propulsion + Manoeuvring
     aux   = sum of every other "used for" column
@@ -16,7 +19,7 @@ from typing import Any
 from .. import transforms as T
 from ..formobject import snap_to_option
 from ..formspec import FormSpec
-from . import reader as R
+from .reader import BunkerRow, FuelBlock, ReportGroup, TemplateLayout
 
 # ---- Report routing --------------------------------------------------------
 FORM_ROUTING = {
@@ -26,18 +29,8 @@ FORM_ROUTING = {
     "departure": ("DepartureNoticeForm", "departure"),
 }
 
-# "used for" block offsets -> form field name (report-level + nested event rows)
-_USE_OFFSETS = [
-    (2, "propulsion"), (3, "maneuver"), (4, "generator"), (5, "loaddischarge"),
-    (6, "deballast"), (7, "igs"), (8, "boiler"), (9, "incinerator"),
-    (10, "cargoheating"), (11, "tankcleaning"), (12, "others"),
-]
-_OFF_START, _OFF_REMAINING = 0, 1
 _MAIN_USES = ("propulsion", "maneuver")
-
-# Event block columns
-_EV_OBS_DIST, _EV_START_LAT, _EV_START_LON = 81, 82, 83
-_EV_START_DT, _EV_END_DT, _EV_END_LAT, _EV_END_LON = 84, 85, 86, 87
+_EVENT_POS_FIELDS = ("startlatitude", "startlongitude", "endlatitude", "endlongitude")
 
 
 # --------------------------------------------------------------------------- #
@@ -155,32 +148,38 @@ def _consumption(uses: dict[str, float]) -> dict[str, str]:
     return out
 
 
-def _fuel_row(cells: dict[int, Any], base: int, fuel_type: str, *, nested: bool) -> dict | None:
+def _fuel_row(cells: dict[int, Any], block: FuelBlock, fuel_type: str,
+              fb: dict, *, nested: bool) -> dict | None:
     """One fuel-grade row. Report-level uses `remaining`; nested event rows use
     `robend`. Consumption via the main/aux rule; no adjustment."""
-    start = _num(cells.get(base + _OFF_START))
-    end = _num(cells.get(base + _OFF_REMAINING))
-    uses = {name: _num(cells.get(base + off)) for off, name in _USE_OFFSETS
-            if _num(cells.get(base + off)) is not None}
+    start = _num(block.cols.value(cells, fb.get("robstart", "Start (MT)")))
+    end = _num(block.cols.value(cells, fb.get("remaining", "Remaining (MT)")))
+    uses: dict[str, float] = {}
+    for fld, label in (fb.get("uses") or {}).items():
+        v = _num(block.cols.value(cells, label))
+        if v is not None:
+            uses[fld] = v
+
     row: dict[str, Any] = {"fuelType": fuel_type}
     if start is not None:
         row["robstart"] = _fmt2(start)
     if end is not None:
         row["robend" if nested else "remaining"] = _fmt2(end)
-    for name, v in uses.items():
+    for fld, v in uses.items():
         if v:
-            row[name] = _fmt2(v)
+            row[fld] = _fmt2(v)
     row.update(_consumption(uses))
     return row if len(row) > 1 else None
 
 
-def _fuel_rows(cells: dict[int, Any], fuel_blocks, fuel_types, aliases, *, nested: bool) -> list[dict]:
+def _fuel_rows(cells: dict[int, Any], layout: TemplateLayout, fb: dict,
+               fuel_types: list[str], aliases: list[dict], *, nested: bool) -> list[dict]:
     rows = []
-    for base, grade_label in fuel_blocks:
-        ftype = resolve_fuel(grade_label, fuel_types, aliases)
+    for block in layout.fuel_blocks:
+        ftype = resolve_fuel(block.grade, fuel_types, aliases)
         if not ftype:
             continue
-        row = _fuel_row(cells, base, ftype, nested=nested)
+        row = _fuel_row(cells, block, ftype, fb, nested=nested)
         if row:
             rows.append(row)
     return rows
@@ -196,26 +195,31 @@ def _pick_table(spec: FormSpec, atsea: str, inport: str, at_sea: bool) -> str | 
     return atsea if has_a else (inport if has_i else None)
 
 
-def _event_rows(events, at_sea: bool, fuel_blocks, fuel_types, aliases) -> list[dict]:
+def _event_rows(events: list[dict], at_sea: bool, layout: TemplateLayout, colmap: dict,
+                fuel_types: list[str], aliases: list[dict]) -> list[dict]:
+    ev = colmap.get("events") or {}
+    fb = colmap.get("fuel_block") or {}
+    cols = layout.cols
     type_key = "gsatseaeventtypes" if at_sea else "gsinporteventtypes"
     sub_key = type_key + "bunkerrobdetails"
     out = []
-    for ev in events:
-        name = ev.get(R.EVENT_TYPE_COL)
+    for row in events:
+        name = cols.value(row, ev.get("event_type"))
+        # The event-type column is a SELECT whose options are UPPERCASE
+        # ("IDLE IN PORT", "SHIFTING TO BERTH"); emit that casing or it renders blank.
         obj: dict[str, Any] = {
             type_key: str(name).upper() if name else None,
-            "startTime": to_form_iso(parse_excel_dt(ev.get(_EV_START_DT))),
-            "endTime": to_form_iso(parse_excel_dt(ev.get(_EV_END_DT))),
+            "startTime": to_form_iso(parse_excel_dt(cols.value(row, ev.get("startTime")))),
+            "endTime": to_form_iso(parse_excel_dt(cols.value(row, ev.get("endTime")))),
         }
-        dist = _fmt2(ev.get(_EV_OBS_DIST))
+        dist = _fmt2(cols.value(row, ev.get("observeddistance")))
         if dist:
             obj["observeddistance"] = dist
-        for fld, col in (("startlatitude", _EV_START_LAT), ("startlongitude", _EV_START_LON),
-                         ("endlatitude", _EV_END_LAT), ("endlongitude", _EV_END_LON)):
-            val = _scalar_str(ev.get(col))
+        for fld in _EVENT_POS_FIELDS:
+            val = _scalar_str(cols.value(row, ev.get(fld)))
             if val:
                 obj[fld] = val
-        sub = _fuel_rows(ev, fuel_blocks, fuel_types, aliases, nested=True)
+        sub = _fuel_rows(row, layout, fb, fuel_types, aliases, nested=True)
         if sub:
             obj[sub_key] = sub
         out.append({k: v for k, v in obj.items() if v is not None})
@@ -225,32 +229,34 @@ def _event_rows(events, at_sea: bool, fuel_blocks, fuel_types, aliases) -> list[
 # --------------------------------------------------------------------------- #
 # Report form object
 # --------------------------------------------------------------------------- #
-def build_report_form_object(spec: FormSpec, vessel, report: R.ReportGroup,
-                             colmap: dict, aliases: list[dict], fuel_blocks) -> tuple[dict, str]:
+def build_report_form_object(spec: FormSpec, vessel, report: ReportGroup, colmap: dict,
+                             aliases: list[dict], layout: TemplateLayout) -> tuple[dict, str]:
     """Return (form_object, location). location is '' when the form has no
     location field (arrival/departure)."""
     main = report.main
+    cols = layout.cols
     fo: dict[str, Any] = dict(spec.metadata)
 
     # location
     location = ""
-    loc_col = colmap.get("location_col")
-    if loc_col is not None and "location" in spec.fields:
-        raw = str(main.get(loc_col) or "").strip().upper()
+    loc_label = (colmap.get("key_columns") or {}).get("location")
+    if loc_label and "location" in spec.fields:
+        raw = str(cols.value(main, loc_label) or "").strip().upper()
         location = {"N": "At Sea", "S": "In Port"}.get(raw, "")
         if location:
             fo["location"] = location
 
     # scalars
     scale = colmap.get("scalar_scale") or {}
-    for fld, col in (colmap.get("scalars") or {}).items():
+    for fld, label in (colmap.get("scalars") or {}).items():
         if fld not in spec.fields:
             continue
+        cell = cols.value(main, label)
         if fld in scale:                        # unit conversion (e.g. bar -> mmWg)
-            n = _num(main.get(col))
+            n = _num(cell)
             val = None if n is None else _scalar_str(round(n * scale[fld], 1))
         else:
-            val = _scalar_str(main.get(col))
+            val = _scalar_str(cell)
         if val is None:
             continue
         fspec = spec.fields[fld]
@@ -259,10 +265,10 @@ def build_report_form_object(spec: FormSpec, vessel, report: R.ReportGroup,
         fo[fld] = val
 
     # datetime scalars
-    for fld, col in (colmap.get("datetimes") or {}).items():
+    for fld, label in (colmap.get("datetimes") or {}).items():
         if fld not in spec.fields:
             continue
-        iso = to_form_iso(parse_excel_dt(main.get(col)))
+        iso = to_form_iso(parse_excel_dt(cols.value(main, label)))
         if iso:
             fo[fld] = iso
 
@@ -270,11 +276,10 @@ def build_report_form_object(spec: FormSpec, vessel, report: R.ReportGroup,
     up = colmap.get("upcoming_ports") or {}
     if "upcomingPorts" in spec.fields and up:
         row: dict[str, Any] = {}
-        for k, c in up.items():
-            if k == "eta":
-                v = to_form_iso(parse_excel_dt(main.get(c))) or _scalar_str(main.get(c))
-            else:
-                v = _scalar_str(main.get(c))
+        for k, label in up.items():
+            cell = cols.value(main, label)
+            v = (to_form_iso(parse_excel_dt(cell)) or _scalar_str(cell)) if k == "eta" \
+                else _scalar_str(cell)
             if v is not None:
                 row[k] = v
         if row:
@@ -282,9 +287,10 @@ def build_report_form_object(spec: FormSpec, vessel, report: R.ReportGroup,
 
     # report-level fuel table (from the main row)
     at_sea = location == "At Sea"
+    fb = colmap.get("fuel_block") or {}
     bunker_tbl = _pick_table(spec, "atseabunkerrobdetails", "inportbunkerrobdetails", at_sea)
     if bunker_tbl:
-        rows = _fuel_rows(main, fuel_blocks, vessel.fuel_types, aliases, nested=False)
+        rows = _fuel_rows(main, layout, fb, vessel.fuel_types, aliases, nested=False)
         if rows:
             fo[bunker_tbl] = rows
 
@@ -292,7 +298,7 @@ def build_report_form_object(spec: FormSpec, vessel, report: R.ReportGroup,
     event_tbl = _pick_table(spec, "atseaeventrobdetails", "inporteventrobdetails", at_sea)
     if event_tbl and report.events:
         rows = _event_rows(report.events, event_tbl == "atseaeventrobdetails",
-                           fuel_blocks, vessel.fuel_types, aliases)
+                           layout, colmap, vessel.fuel_types, aliases)
         if rows:
             fo[event_tbl] = rows
 
@@ -302,7 +308,7 @@ def build_report_form_object(spec: FormSpec, vessel, report: R.ReportGroup,
 # --------------------------------------------------------------------------- #
 # Bunker form object
 # --------------------------------------------------------------------------- #
-def build_bunker_form_object(spec: FormSpec, vessel, bunker: R.BunkerRow,
+def build_bunker_form_object(spec: FormSpec, vessel, bunker: BunkerRow,
                              aliases: list[dict]) -> dict:
     fo: dict[str, Any] = dict(spec.metadata)
     if "reporttime" in spec.fields:
@@ -334,24 +340,26 @@ def build_bunker_form_object(spec: FormSpec, vessel, bunker: R.BunkerRow,
 # --------------------------------------------------------------------------- #
 # Event-time tiling verification (Departure / Noon-In-Port hold gate)
 # --------------------------------------------------------------------------- #
-def check_tiling(report: R.ReportGroup, prev_report_dt: Any,
-                 tol_s: float = 60.0) -> tuple[bool, str]:
+def check_tiling(report: ReportGroup, prev_report_dt: Any, layout: TemplateLayout,
+                 colmap: dict, tol_s: float = 60.0) -> tuple[bool, str]:
     """Events, sorted by start, must be contiguous, start at the previous report's
     time (when known) and end at this report's Report Date/Time."""
     events = report.events
     if not events:
         return False, "no events (a Departure/Noon-In-Port must have events)"
 
+    ev = colmap.get("events") or {}
+    cols = layout.cols
     spans = []
-    for ev in events:
-        s = _epoch(parse_excel_dt(ev.get(_EV_START_DT)))
-        e = _epoch(parse_excel_dt(ev.get(_EV_END_DT)))
+    for row in events:
+        s = _epoch(parse_excel_dt(cols.value(row, ev.get("startTime"))))
+        e = _epoch(parse_excel_dt(cols.value(row, ev.get("endTime"))))
         if s is None or e is None:
             return False, "an event is missing a start/end time"
         spans.append((s, e))
     spans.sort()
 
-    for (s0, e0), (s1, e1) in zip(spans, spans[1:]):
+    for (_s0, e0), (s1, _e1) in zip(spans, spans[1:]):
         if abs(e0 - s1) > tol_s:
             return False, "events are not contiguous (gap/overlap between events)"
 

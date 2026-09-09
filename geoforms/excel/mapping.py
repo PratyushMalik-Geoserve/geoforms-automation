@@ -320,7 +320,7 @@ def build_bunker_form_object(spec: FormSpec, vessel, bunker: R.BunkerRow,
     if qty:
         row["quantitylifted"] = qty
     if _num(bunker.density) is not None:
-        row["fueldensity"] = _scalar_str(bunker.density)      # sheet unit: MT/m3
+        row["fueldensity"] = _scalar_str(_num(bunker.density) * 1000)   # MT/m3 -> kg/m3
     if _num(bunker.sulphur) is not None:
         row["fuelsulphurcontent"] = _scalar_str(bunker.sulphur)  # %
     if _num(bunker.viscosity) is not None:

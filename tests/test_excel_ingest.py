@@ -155,19 +155,22 @@ def test_end_to_end_build_and_encrypt():
     code = codegen.encrypt_form_object(fo)
     assert codegen.decrypt_form_object(code) == fo
 
-    # scavenge pressure bar -> mmWg on a Noon report that carries it
+    # scavenge bar -> mmWg, ME Counter -> mainenginehrs, no averagespeed
     nspec = load_formspec(str(vessel.form_html), "NoonReportForm")
     for r in reports:
         if r.form_identifier.startswith("Noon") and M._num(r.main.get(55)) is not None:
             nfo, _ = M.build_report_form_object(nspec, vessel, r, colmap, aliases, blocks)
             bar = M._num(r.main.get(55))
             assert abs(float(nfo["scavengeairpressuremmwg"]) - round(bar * 10197.16, 1)) < 0.5
-            # BOYNE form has no averagespeed / ME-counter field -> not emitted
-            assert "averagespeed" not in nfo
-            assert "mainenginesrunninghourscountervalue" not in nfo
+            if M._num(r.main.get(31)) is not None:      # form 'Main Engine Hrs' = ME Counter
+                assert nfo["mainenginehrs"] == M._scalar_str(r.main.get(31))
+            assert "averagespeed" not in nfo            # form auto-calculates speed
             break
 
-    # bunker LGO -> LSMGO, BDN qty
+    # bunker LGO -> LSMGO, BDN qty, density MT/m3 -> kg/m3 (x1000)
     bspec = load_formspec(str(vessel.form_html), "BunkerReportForm")
     bfo = M.build_bunker_form_object(bspec, vessel, bunkers[0], aliases)
-    assert bfo["gsfueltypeandquantity"][0]["fuelType"] == "LSMGO"
+    frow = bfo["gsfueltypeandquantity"][0]
+    assert frow["fuelType"] == "LSMGO"
+    if M._num(bunkers[0].density) is not None:
+        assert float(frow["fueldensity"]) == M._num(bunkers[0].density) * 1000

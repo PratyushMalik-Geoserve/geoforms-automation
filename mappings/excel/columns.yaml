@@ -29,11 +29,9 @@ scalars:
   enginedistance: 25
   distbyspeedlognm: 26
   slip: 27
-  mainenginehrs: 28
+  mainenginehrs: 31        # form 'Main Engine Hrs' takes the ME Counter reading (col 31)
   steaminghours: 29
   reportedspeed: 30
-  mainenginesrunninghourscountervalue: 31   # ME Counter (only forms that have this field)
-  averagespeed: 32                          # Average Speed (only forms that have this field)
   averagekw: 33
   meoutput: 34
   fwgeneratorhours: 35
@@ -117,10 +115,10 @@ upcoming_ports:
   distancetogo: 14
   projectedspeed: 15
 
-# NOT mapped (no reliable form field; values ignored):
+# NOT mapped (values ignored):
 #   6  Start of Sea Passage      -> Voyages table only, not in the form object
 #   7  End of Sea Passage        -> Voyages table only
 #   20 Operation                 -> no form field
-# Note: mainenginesrunninghourscountervalue (col 31) and averagespeed (col 32) are
-# mapped above, but the BOYNE form does not contain those fields, so they are only
-# emitted for vessels whose form actually defines them.
+#   28 Main Engine Hrs           -> the form's 'Main Engine Hrs' takes the ME Counter
+#                                    (col 31) instead; this column is unused
+#   32 Average Speed             -> the form auto-calculates it in the reported-speed field

@@ -12,16 +12,14 @@
 #
 #  Add more groups over time (multiple names on the left, multiple on the right).
 # ============================================================================
-- source:     [LGO, MGO, MDO, LSMGO, ULSFO, DMA, DMB]
-  form_types: [LSMGO, MGO, MDO]
+- source:     [LGO]
+  form_types: [LSMGO]
 
 # The two VLSFO viscosity bands are kept in SEPARATE groups: a vessel whose form
 # offers both must not have one band collapse onto the other.
-- source:     ["VLSFO>20cst", "VLSFO > 20cst", "VLSFO (>20 CST)", RMG380, RMK380]
-  form_types: ["VLSFO (>20 CST)", VLSFO]
+- source:     ["LFO"]
+  form_types: ["VLSFO (>20 CST)"]
 
-- source:     ["VLSFO<=20cst", "VLSFO <= 20cst", "VLSFO (<=20 CST)", RMD80, RME180]
-  form_types: ["VLSFO (<=20 CST)", VLSFO]
+- source:     ["LS LFO"]
+  form_types: ["VLSFO (<=20 CST)"]
 
-- source:     [HSFO, HFO, RMK500]
-  form_types: [HSFO]

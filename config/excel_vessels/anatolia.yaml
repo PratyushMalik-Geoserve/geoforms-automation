@@ -1,0 +1,21 @@
+# ============================================================================
+#  Excel-ingestion vessel: BOYNE
+#  One file per vessel. The `imo` here is matched to the IMO column in an
+#  incoming workbook to route the file to this config. Copy this file to add
+#  another vessel.
+# ============================================================================
+
+key: anatolia
+imo: "9388003"                 # matched to the workbook's IMO column
+vessel_name: Anatolia
+vessel_code: ANAT
+client_name: Geoserve          # -> recipient forms@geoserves.com (only 'abb' differs)
+
+# This vessel's offline form HTML (relative to repo root).
+form_html: "forms/excel_ingestion/GeoPerform-ANATOLIA.html"
+
+# The form fuelType options this vessel actually uses. A bunker/report fuel name
+# is resolved (via mappings/excel/fuel_aliases.yaml) to the first candidate that
+# appears in this list. The two VLSFO viscosity bands have separate alias groups,
+# so each maps to its own option rather than collapsing onto the first.
+fuel_types: [LSMGO, VLSFO (<=20 CST), VLSFO (>20 CST)]

@@ -17,11 +17,15 @@ output/*
 *.eml
 *_extract.csv
 
-# ---- Vessel form HTML ----
-# Committed by default: the pipeline needs it and it isn't secret (though large,
-# ~11 MB each, and changes rarely). If your org would rather distribute the
-# forms out-of-band, uncomment the next line to keep them out of git.
-# forms/**/*.html
+# ---- Vessel form HTML (NOT committed) ----
+# Each form is ~11 MB and every re-issue would add another copy to history, so the
+# forms are distributed OUT OF BAND rather than through git. Both paths read them
+# at runtime, so a fresh clone must be given the form HTML before it can run:
+#   * API path   -> forms/<vessel_key>/GeoPerform-<NAME>.html   (config/vessels/*.yaml)
+#   * Excel path -> forms/excel_ingestion/GeoPerform-<NAME>.html (config/excel_vessels/*.yaml)
+# The per-vessel YAML `form_html:` value is the authoritative path for each.
+forms/**/*.html
+forms/*.html
 
 # ---- Python ----
 __pycache__/

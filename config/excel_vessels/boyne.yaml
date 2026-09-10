@@ -12,7 +12,7 @@ vessel_code: BOYN
 client_name: Geoserve          # -> recipient forms@geoserves.com (only 'abb' differs)
 
 # This vessel's offline form HTML (relative to repo root).
-form_html: "forms/GeoPerform-BOYNE.html"
+form_html: "forms/excel_ingestion/GeoPerform-BOYNE.html"
 
 # The form fuelType options this vessel actually uses. A bunker/report fuel name
 # is resolved (via mappings/excel/fuel_aliases.yaml) to the first candidate that

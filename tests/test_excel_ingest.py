@@ -15,7 +15,20 @@ from geoforms.excel import reader as R
 
 REPO = Path(__file__).resolve().parent.parent
 WORKBOOK = REPO / "data" / "Boyne_Vessel_Reports_Ingestion_2025-11-30_to_2026-07-31.xlsx"
-BOYNE_FORM = REPO / "forms" / "GeoPerform-BOYNE.html"
+BOYNE_CFG = REPO / "config" / "excel_vessels" / "boyne.yaml"
+
+
+def _boyne_form() -> Path:
+    """Boyne's form path, resolved from its config, so relocating the forms folder
+    can't silently turn the integration test into a skip."""
+    try:
+        from geoforms.excel.config import ExcelVesselConfig
+        return ExcelVesselConfig.from_file(BOYNE_CFG).form_html
+    except Exception:
+        return REPO / "forms" / "excel_ingestion" / "GeoPerform-BOYNE.html"
+
+
+BOYNE_FORM = _boyne_form()
 
 ALIASES = [
     {"source": ["LGO", "MGO", "MDO"], "form_types": ["LSMGO", "MDO"]},
@@ -297,7 +310,7 @@ def test_end_to_end_build_and_encrypt():
     grades = [b.grade for b in wb.layout.fuel_blocks]
     assert "LSMGO" in grades
 
-    vessel = ExcelVesselConfig.from_file(REPO / "config" / "excel_vessels" / "boyne.yaml")
+    vessel = ExcelVesselConfig.from_file(BOYNE_CFG)
     dep = next(r for r in wb.reports if r.form_identifier == "Departure")
     spec = load_formspec(str(vessel.form_html), "DepartureNoticeForm")
     fo, _loc = M.build_report_form_object(spec, vessel, dep, colmap, aliases, wb.layout)

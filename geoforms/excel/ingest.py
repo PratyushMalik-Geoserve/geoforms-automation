@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import shutil
 import sys
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -44,6 +45,8 @@ class IngestSummary:
     incomplete_details: list[str] = field(default_factory=list)
     orphan_rows: int = 0            # rows that couldn't even be attributed to a report
     throttled: int = 0              # transient Graph retries (429/5xx) during this run
+    emails_sent: int = 0            # actual Graph calls made
+    send_seconds: float = 0.0       # wall time inside send_mail (pacing + HTTP + backoff)
     moved_to: str = ""
     move_error: str = ""
 
@@ -77,8 +80,9 @@ def _write_artifacts(settings: Settings, vessel_key: str, stem: str,
 
 
 def _deliver(settings: Settings, vessel: ExcelVesselConfig, spec, fo: dict,
-             stem: str, dry_run: bool, mailer) -> tuple[bool, str]:
-    """Build code + artifacts and (unless dry_run) send. Returns (sent, recipient)."""
+             stem: str, dry_run: bool, mailer) -> tuple[bool, str, float]:
+    """Build code + artifacts and (unless dry_run) send.
+    Returns (sent, recipient, seconds_spent_sending)."""
     code = codegen.encrypt_form_object(fo)
     subject = emailbody.subject_for(fo, settings.email.get("subject_prefix", "Geoserve Forms"))
     as_html = settings.email.get("body_format", "html") == "html"
@@ -86,11 +90,12 @@ def _deliver(settings: Settings, vessel: ExcelVesselConfig, spec, fo: dict,
     content = emailbody.dialog_content(spec, fo, code)
     _write_artifacts(settings, vessel.key, stem, recipient, subject, content, code, fo, as_html)
     if dry_run:
-        return False, recipient
+        return False, recipient, 0.0
     body = emailbody.content_to_html(content) if as_html else content
+    t0 = time.monotonic()
     mailer.send_mail(to=recipient, subject=subject, body=body,
                      body_type="HTML" if as_html else "Text")
-    return True, recipient
+    return True, recipient, time.monotonic() - t0
 
 
 def _make_mailer():
@@ -237,7 +242,8 @@ def run_file(path: Path, *, send: bool, settings: Settings | None = None,
         rt = M.parse_excel_dt(report.report_dt_raw)
         stem = f"{rkey}_{_compact(rt, report.report_dt_raw)}"
         try:
-            was_sent, recipient = _deliver(settings, vessel, spec, fo, stem, dry_run, mailer)
+            was_sent, recipient, secs = _deliver(settings, vessel, spec, fo, stem,
+                                                 dry_run, mailer)
         except Exception as e:
             summ.reports_failed += 1
             prog.close()
@@ -245,6 +251,8 @@ def run_file(path: Path, *, send: bool, settings: Settings | None = None,
             continue
         summ.reports_sent += 1              # built (dry-run) or SENT
         if was_sent:                        # real send: record + persist incrementally
+            summ.emails_sent += 1
+            summ.send_seconds += secs
             sent.add(report.key)
             st.sent_ids.append(report.key)
             save_state(vessel.key, st)
@@ -265,7 +273,8 @@ def run_file(path: Path, *, send: bool, settings: Settings | None = None,
         grade = str(bunker.fuel_grade or "fuel").replace(" ", "")
         stem = f"bunker_{_compact(bdt, bunker.delivery_dt_raw)}_{grade}"
         try:
-            was_sent, recipient = _deliver(settings, vessel, spec, fo, stem, dry_run, mailer)
+            was_sent, recipient, secs = _deliver(settings, vessel, spec, fo, stem,
+                                                 dry_run, mailer)
         except Exception as e:
             summ.bunkers_failed += 1
             prog.close()
@@ -273,6 +282,8 @@ def run_file(path: Path, *, send: bool, settings: Settings | None = None,
             continue
         summ.bunkers_sent += 1
         if was_sent:
+            summ.emails_sent += 1
+            summ.send_seconds += secs
             sent.add(bunker.key)
             st.sent_ids.append(bunker.key)
             save_state(vessel.key, st)
@@ -323,8 +334,18 @@ def _print_summary(s: IngestSummary, dry_run: bool) -> None:
           f"| unroutable {s.reports_unroutable:<3} | failed {s.reports_failed}")
     print(f"    bunkers  => {verb} {s.bunkers_sent:<4} | already {s.bunkers_skipped:<4} "
           f"| failed {s.bunkers_failed}")
+    if s.emails_sent:
+        interval = float(env("GRAPH_SEND_MIN_INTERVAL_S", "2.0") or 2.0)
+        avg = s.send_seconds / s.emails_sent
+        paced = s.emails_sent * interval
+        print(f"    timing   => {s.emails_sent} email(s) in {s.send_seconds / 60:.1f} min "
+              f"(avg {avg:.2f}s each)")
+        print(f"                of which pacing ~{paced / 60:.1f} min at "
+              f"GRAPH_SEND_MIN_INTERVAL_S={interval:g}s; the rest is Graph "
+              f"round-trip{' + retry backoff' if s.throttled else ''}")
     if s.throttled:
-        print(f"    throttled retries (Graph 429/5xx, auto-retried): {s.throttled}")
+        print(f"    throttled retries (Graph 429/5xx, auto-retried): {s.throttled}"
+              f"  <- Graph is rate-limiting; a LOWER interval will not go faster")
     if s.incomplete_details:
         n = len(s.incomplete_details)
         print(f"    INCOMPLETE — {n} row(s) missing a mandatory key column "

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -42,6 +43,7 @@ class IngestSummary:
     held_details: list[str] = field(default_factory=list)
     incomplete_details: list[str] = field(default_factory=list)
     orphan_rows: int = 0            # rows that couldn't even be attributed to a report
+    throttled: int = 0              # transient Graph retries (429/5xx) during this run
     moved_to: str = ""
     move_error: str = ""
 
@@ -100,9 +102,38 @@ def _make_mailer():
     return GraphMailer(cfg)
 
 
-def _progress(kind: str, done: int, total: int, sent: int, held: int, failed: int) -> None:
-    print(f"      {kind:8} {done:>4}/{total:<4}  ok={sent} held={held} failed={failed}",
-          flush=True)
+class _Progress:
+    """Live counter for a long send.
+
+    In an interactive terminal it rewrites ONE line in place, so the count ticks
+    up as each form goes out. When output is redirected (a Task Scheduler log, a
+    pipe) carriage returns don't render and would concatenate into one huge line,
+    so there it prints a permanent line every `every` items instead.
+
+    Any other output (HELD / FAIL / --verbose) must call close() first so it isn't
+    written over the top of the in-place line.
+    """
+
+    def __init__(self, kind: str, total: int, every: int = PROGRESS_EVERY) -> None:
+        self.kind, self.total, self.every = kind, total, every
+        self.tty = bool(getattr(sys.stdout, "isatty", lambda: False)())
+        self.open = False
+
+    def update(self, done: int, **counts: int) -> None:
+        if self.total <= 0:
+            return
+        body = "  ".join(f"{k}={v}" for k, v in counts.items())
+        text = f"      {self.kind:8} {done:>4}/{self.total:<4}  {body}"
+        if self.tty:
+            print("\r" + text.ljust(78), end="", flush=True)
+            self.open = True
+        elif done % self.every == 0 or done == self.total:
+            print(text, flush=True)
+
+    def close(self) -> None:
+        if self.open:
+            print("", flush=True)          # terminate the in-place line
+            self.open = False
 
 
 def run_file(path: Path, *, send: bool, settings: Settings | None = None,
@@ -177,6 +208,15 @@ def run_file(path: Path, *, send: bool, settings: Settings | None = None,
           + (f"; unroutable: {summ.reports_unroutable}" if summ.reports_unroutable else "")
           + ")", flush=True)
 
+    # Graph is rate-limited to one send every GRAPH_SEND_MIN_INTERVAL_S (default 2s),
+    # so a large batch takes a while — say so up front.
+    n_send = len(todo) + len(new_bunkers)
+    if send and n_send:
+        interval = float(env("GRAPH_SEND_MIN_INTERVAL_S", "2.0") or 2.0)
+        print(f"    pacing {interval:g}s between emails -> ~{n_send * interval / 60.0:.1f} "
+              f"min minimum for {n_send} email(s)", flush=True)
+
+    prog = _Progress("reports", len(todo))
     for n, (i, report, (form_id, rkey)) in enumerate(todo, 1):
         spec = spec_for(form_id)
         fo, location = M.build_report_form_object(spec, vessel, report, colmap,
@@ -190,6 +230,7 @@ def run_file(path: Path, *, send: bool, settings: Settings | None = None,
                 summ.reports_held += 1
                 detail = f"{rkey} @ {report.report_dt_raw}: {why}"
                 summ.held_details.append(detail)
+                prog.close()
                 print(f"    [HELD ] {detail}", flush=True)
                 continue
 
@@ -199,6 +240,7 @@ def run_file(path: Path, *, send: bool, settings: Settings | None = None,
             was_sent, recipient = _deliver(settings, vessel, spec, fo, stem, dry_run, mailer)
         except Exception as e:
             summ.reports_failed += 1
+            prog.close()
             print(f"    [FAIL ] {stem}: {e}", flush=True)
             continue
         summ.reports_sent += 1              # built (dry-run) or SENT
@@ -207,12 +249,15 @@ def run_file(path: Path, *, send: bool, settings: Settings | None = None,
             st.sent_ids.append(report.key)
             save_state(vessel.key, st)
         if verbose:
+            prog.close()
             print(f"    [{'SENT ' if was_sent else 'BUILT'}] {stem}"
                   + (f" -> {recipient}" if was_sent else ""), flush=True)
-        elif n % PROGRESS_EVERY == 0 or n == len(todo):
-            _progress("reports", n, len(todo), summ.reports_sent,
-                      summ.reports_held, summ.reports_failed)
+        else:
+            prog.update(n, ok=summ.reports_sent, held=summ.reports_held,
+                        failed=summ.reports_failed)
+    prog.close()
 
+    prog = _Progress("bunkers", len(new_bunkers))
     for n, bunker in enumerate(new_bunkers, 1):
         spec = spec_for("BunkerReportForm")
         fo = M.build_bunker_form_object(spec, vessel, bunker, aliases)
@@ -223,6 +268,7 @@ def run_file(path: Path, *, send: bool, settings: Settings | None = None,
             was_sent, recipient = _deliver(settings, vessel, spec, fo, stem, dry_run, mailer)
         except Exception as e:
             summ.bunkers_failed += 1
+            prog.close()
             print(f"    [FAIL ] {stem}: {e}", flush=True)
             continue
         summ.bunkers_sent += 1
@@ -231,12 +277,18 @@ def run_file(path: Path, *, send: bool, settings: Settings | None = None,
             st.sent_ids.append(bunker.key)
             save_state(vessel.key, st)
         if verbose:
+            prog.close()
             print(f"    [{'SENT ' if was_sent else 'BUILT'}] {stem}", flush=True)
-        elif n % PROGRESS_EVERY == 0 or n == len(new_bunkers):
-            _progress("bunkers", n, len(new_bunkers), summ.bunkers_sent, 0,
-                      summ.bunkers_failed)
+        else:
+            prog.update(n, ok=summ.bunkers_sent, failed=summ.bunkers_failed)
+    prog.close()
 
     if send:
+        try:
+            from ..graph_mailer import GraphMailer
+            summ.throttled = GraphMailer.throttled
+        except Exception:
+            pass
         save_state(vessel.key, st)
         # Move the ingested file aside. NEVER fatal: the sends already happened and
         # are recorded, so a locked/undeletable file must not hide the summary.
@@ -271,6 +323,8 @@ def _print_summary(s: IngestSummary, dry_run: bool) -> None:
           f"| unroutable {s.reports_unroutable:<3} | failed {s.reports_failed}")
     print(f"    bunkers  => {verb} {s.bunkers_sent:<4} | already {s.bunkers_skipped:<4} "
           f"| failed {s.bunkers_failed}")
+    if s.throttled:
+        print(f"    throttled retries (Graph 429/5xx, auto-retried): {s.throttled}")
     if s.incomplete_details:
         n = len(s.incomplete_details)
         print(f"    INCOMPLETE — {n} row(s) missing a mandatory key column "

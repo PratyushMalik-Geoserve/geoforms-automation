@@ -242,9 +242,33 @@ python -m geoforms ingest --all --send
 python -m geoforms ingest --all --send --verbose
 ```
 
-Each run prints what it is about to do (new vs already-sent), then a progress
-line every 25 items, any `[HELD ]` / `[FAIL ]` lines as they happen, and a
+Each run prints what it is about to do (new vs already-sent), a live progress
+counter, any `[INCOMPLETE]` / `[HELD ]` / `[FAIL ]` lines as they happen, and a
 closing summary. Sends are recorded in state the moment each one succeeds.
+
+**Progress display.** In an interactive terminal the counter rewrites **one line
+in place**, so the count ticks up as each form goes out:
+
+```
+      reports    137/331   ok=137  held=0  failed=0
+```
+
+When output is redirected (a Task Scheduler log, a pipe) carriage returns don't
+render and would concatenate into one huge line, so there it prints a permanent
+line every 25 items instead. `--verbose` replaces the counter with one line per
+form.
+
+**Send pacing.** This path uses the same `GraphMailer` as the API path, so the
+same rate limit applies: **one email every `GRAPH_SEND_MIN_INTERVAL_S` seconds
+(default 2.0)**, plus retry-with-backoff on 429/5xx (`GRAPH_SEND_RETRIES`,
+default 6). A large batch therefore takes a while, and the run says so up front:
+
+```
+    pacing 2s between emails -> ~11.7 min minimum for 352 email(s)
+```
+
+Any transient retries are counted and reported as `throttled retries` in the
+summary.
 
 On a successful `--send`, the file moves to `excel_ingested/`. See
 `EXCEL_INGESTION_RUNBOOK.md` for first-time setup, scheduling, and

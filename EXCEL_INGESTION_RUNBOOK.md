@@ -114,7 +114,8 @@ either schedule it a few times a day, or add a folder-watch trigger on
 | `Graph sendMail failed [4xx/5xx]` | Same as the API path — the send is retried with backoff; the key is only recorded after a real success, so no duplicate send. |
 | File didn't move to `excel_ingested/` | Only `--send` runs move it, and only after all rows are processed without an abort. Dry runs never move it. |
 | `NOTE: all sends above SUCCEEDED ... file could not be moved` | The emails went out and are recorded in state; only the file move failed (e.g. the workbook is open in Excel). Close it and move/delete it by hand — re-running is safe, everything already sent is skipped. |
-| Want a line per report | Add `--verbose`; otherwise a progress line prints every 25 items. |
+| Want a line per report | Add `--verbose`; otherwise a live counter updates in place (terminal) or prints every 25 items (redirected log). |
+| A big send looks slow / stalled | Expected: Graph is rate-limited to one email every `GRAPH_SEND_MIN_INTERVAL_S` (default 2.0s), so ~350 emails take ~12 min. The run prints the estimate up front and the counter ticks per email. Raise/lower via `.env`. |
 | `[INCOMPLETE] Excel row N: missing <column>` | That row is missing one of the four mandatory key columns (IMO Number / Form Identifier / Report Date/Time / Voyage No), so its report was **not sent**. Open the `Vessel Report Template` sheet at the row number shown, fill the column, and re-ingest. |
 | Report Date/Time not parsing | Expected format `dd-mm-yyyy HH:MM+HH:MM` (offset included). Fix the cell and re-run. |
 

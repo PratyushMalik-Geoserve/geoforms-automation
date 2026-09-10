@@ -33,12 +33,15 @@ class IngestSummary:
     reports_sent: int = 0
     reports_skipped: int = 0        # already sent
     reports_held: int = 0           # tiling failure
+    reports_incomplete: int = 0     # a key column (IMO/Form Id/Report Date/Voyage) is empty
     reports_unroutable: int = 0     # unknown Form Identifier
     reports_failed: int = 0         # send error
     bunkers_sent: int = 0
     bunkers_skipped: int = 0
     bunkers_failed: int = 0
     held_details: list[str] = field(default_factory=list)
+    incomplete_details: list[str] = field(default_factory=list)
+    orphan_rows: int = 0            # rows that couldn't even be attributed to a report
     moved_to: str = ""
     move_error: str = ""
 
@@ -131,24 +134,46 @@ def run_file(path: Path, *, send: bool, settings: Settings | None = None,
             _spec_cache[form_id] = load_formspec(str(vessel.form_html), form_id)
         return _spec_cache[form_id]
 
+    print(f"\n  {vessel.key}  [{path.name}]  IMO {wb.imo}", flush=True)
+
+    # Rows that carry no IMO / Report Date/Time at all can't belong to any report.
+    for issue in wb.orphan_issues:
+        summ.orphan_rows += 1
+        detail = issue.describe()
+        summ.incomplete_details.append(detail)
+        print(f"    [INCOMPLETE] {detail}", flush=True)
+
     # Classify up front so the run can report what it is about to do.
     todo: list[tuple[int, R.ReportGroup, tuple[str, str]]] = []
     for i, report in enumerate(reports):
+        # Already-delivered reports are skipped silently first, so INCOMPLETE only
+        # ever lists rows that are actually blocking a pending send.
+        if report.key in sent:
+            summ.reports_skipped += 1
+            continue
+        # A report with ANY row missing a key column is never sent: the analyst
+        # must fix the sheet. Report every offending Excel row so it can be found.
+        if report.issues:
+            summ.reports_incomplete += 1
+            for issue in report.issues:
+                detail = issue.describe()
+                summ.incomplete_details.append(detail)
+                print(f"    [INCOMPLETE] {detail}", flush=True)
+            continue
         route = M.FORM_ROUTING.get(report.form_identifier.lower())
         if route is None:
             summ.reports_unroutable += 1
-            continue
-        if report.key in sent:
-            summ.reports_skipped += 1
+            print(f"    [SKIP  ] Excel row {report.main_row_no}: unknown Form Identifier "
+                  f"{report.form_identifier!r}", flush=True)
             continue
         todo.append((i, report, route))
     new_bunkers = [b for b in wb.bunkers if b.key not in sent]
     summ.bunkers_skipped = len(wb.bunkers) - len(new_bunkers)
 
-    print(f"\n  {vessel.key}  [{path.name}]  IMO {wb.imo}", flush=True)
     print(f"    {'SENDING' if send else 'BUILDING (dry-run)'}: "
           f"{len(todo)} report(s) + {len(new_bunkers)} bunker(s)   "
           f"(already sent: {summ.reports_skipped} reports, {summ.bunkers_skipped} bunkers"
+          + (f"; INCOMPLETE: {summ.reports_incomplete}" if summ.reports_incomplete else "")
           + (f"; unroutable: {summ.reports_unroutable}" if summ.reports_unroutable else "")
           + ")", flush=True)
 
@@ -242,10 +267,21 @@ def _print_summary(s: IngestSummary, dry_run: bool) -> None:
     verb = "built (dry-run)" if dry_run else "SENT"
     print(f"    {'-'*62}")
     print(f"    reports  => {verb} {s.reports_sent:<4} | already {s.reports_skipped:<4} "
-          f"| HELD {s.reports_held:<3} | unroutable {s.reports_unroutable:<3} "
-          f"| failed {s.reports_failed}")
+          f"| HELD {s.reports_held:<3} | INCOMPLETE {s.reports_incomplete:<3} "
+          f"| unroutable {s.reports_unroutable:<3} | failed {s.reports_failed}")
     print(f"    bunkers  => {verb} {s.bunkers_sent:<4} | already {s.bunkers_skipped:<4} "
           f"| failed {s.bunkers_failed}")
+    if s.incomplete_details:
+        n = len(s.incomplete_details)
+        print(f"    INCOMPLETE — {n} row(s) missing a mandatory key column "
+              f"(IMO / Form Identifier / Report Date/Time / Voyage No).")
+        print(f"    NOT SENT. Open the 'Vessel Report Template' sheet, fix these rows, "
+              f"then re-ingest:")
+        for d in s.incomplete_details:
+            print(f"        - {d}")
+        if s.orphan_rows:
+            print(f"      ({s.orphan_rows} of these carry no IMO/Report Date/Time at all, "
+                  f"so they belong to no report.)")
     if s.held_details:
         print("    HELD (events don't tile — fix & re-ingest):")
         for d in s.held_details:

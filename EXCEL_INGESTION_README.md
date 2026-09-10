@@ -195,11 +195,31 @@ updated file for the same vessel, never re-sends what already went out.
 
 - **Reports:** `IMO | Report Date/Time` (a report's date/time is unique per
   vessel; all rows sharing it are one report).
-- **Bunkers:** `IMO | fuel grade | delivery date`.
+- **Bunkers:** `IMO | fuel grade | delivery date-time`, canonicalised to
+  `YYYY-MM-DDTHH:MM:SS` so the same delivery keys identically however the sheet
+  stores it (a date-only cell keys at `T00:00:00`). Two deliveries of the same
+  grade on the same day are therefore distinct.
 
-A report is **skipped as unidentifiable** only if its main row is missing IMO or
-Report Date/Time. Otherwise the sheet is trusted and it is sent as-is — blank
-non-key fields are not flagged.
+### 6.1 Mandatory key columns
+Every data row must carry all four of **IMO Number**, **Form Identifier**,
+**Report Date/Time** and **Voyage No**. Any row with one of these empty is
+reported with its **1-based Excel row number**, the column(s) missing, and the
+key values that *are* present — and the report it belongs to is **not sent**:
+
+```
+[INCOMPLETE] Excel row 5: missing Voyage No  [IMO Number=9369928,
+             Form Identifier='Noon At Sea', Report Date/Time='02-01-2026 12:00+00:00']
+```
+
+They are counted in their own **INCOMPLETE** summary category and listed again at
+the end of the run, so the sheet can be corrected and re-ingested. An incomplete
+**event** row blocks its whole report (it is never silently dropped). A row with
+no IMO/Report Date/Time at all belongs to no report and is reported separately.
+Fully blank spacer rows are ignored.
+
+Reports already delivered are skipped first, so INCOMPLETE only ever lists rows
+that are actually blocking a pending send. Apart from these four columns the
+sheet is trusted — other blank fields are not flagged.
 
 A **dry run never advances state and never moves the file**, so it is a safe,
 repeatable preview.

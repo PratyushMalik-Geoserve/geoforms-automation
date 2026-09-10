@@ -252,9 +252,11 @@ def cmd_ingest(args) -> int:
         rs = sum(s.reports_sent for s in summaries)
         bs = sum(s.bunkers_sent for s in summaries)
         held = sum(s.reports_held for s in summaries)
+        inc = sum(s.reports_incomplete for s in summaries)
         print(f"\n{'='*56}\n GRAND TOTAL over {len(summaries)} file(s)"
               f"{'  (DRY-RUN)' if not send else ''}\n{'='*56}")
-        print(f"   reports {'sent' if send else 'built'}: {rs}   bunkers: {bs}   HELD: {held}")
+        print(f"   reports {'sent' if send else 'built'}: {rs}   bunkers: {bs}"
+              f"   HELD: {held}   INCOMPLETE: {inc}")
         print("=" * 56, flush=True)
     failed = sum(s.reports_failed + s.bunkers_failed for s in summaries)
     return 1 if failed else 0

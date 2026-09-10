@@ -13,10 +13,13 @@
 # ============================================================================
 
 # Columns used to identify, group and route a report.
+# The first four are MANDATORY on every data row: any row with one of them empty
+# is reported (with its Excel row number) and its report is never sent.
 key_columns:
   imo: "IMO Number"
   report_datetime: "Report Date/Time"     # also locates the header row
   form_identifier: "Form Identifier"
+  voyage_number: "Voyage No"
   location: "Location"                    # 'N' -> At Sea, 'S' -> In Port
 
 # form_field -> template column name. Selects are snapped to their form options.

@@ -14,11 +14,18 @@ Label matching is case/punctuation-insensitive with a unique-containment fallbac
 
 One *report* is a group of rows sharing (IMO, Report Date/Time): exactly one MAIN
 row (blank Event Type) carrying the common data, plus zero or more EVENT rows.
+
+Every row is checked for the four key columns (IMO, Form Identifier, Report
+Date/Time, Voyage No). Rows with a gap are recorded as a `RowIssue` carrying the
+1-based EXCEL row number so an analyst can find and fix them; a report with any
+such row is never sent.
 """
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import date as _date
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +34,10 @@ _D_REPORT_DT = "Report Date/Time"
 _D_ROBSTART = "Start (MT)"
 _D_EVENT_TYPE = "Event Type"
 _HEADER_SCAN_ROWS = 10
+
+_DT_FORMATS = ("%d-%m-%Y %H:%M:%S", "%d-%m-%Y %H:%M", "%d-%m-%Y",
+               "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d",
+               "%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%d/%m/%Y")
 
 
 def _clean(v: Any) -> Any:
@@ -47,6 +58,36 @@ def _clean(v: Any) -> Any:
 def _norm(s: Any) -> str:
     """Normalise a header label for matching: lowercase, non-alphanumerics -> space."""
     return re.sub(r"[^a-z0-9]+", " ", str(s).lower()).strip()
+
+
+def _norm_datetime(v: Any) -> str:
+    """Delivery date-time canonicalised to 'YYYY-MM-DDTHH:MM:SS' for the bunker
+    dedup key, so the same delivery keys identically however the sheet stores it
+    (a date-only cell keys at T00:00:00). Any timezone suffix is dropped so the
+    wall-clock reading is what identifies the delivery."""
+    if v is None:
+        return ""
+    if hasattr(v, "to_pydatetime"):
+        try:
+            v = v.to_pydatetime()
+        except Exception:
+            pass
+    dt: datetime | None = None
+    if isinstance(v, datetime):
+        dt = v
+    elif isinstance(v, _date):
+        dt = datetime(v.year, v.month, v.day)
+    else:
+        s = str(v).strip().split("+")[0].strip()
+        for fmt in _DT_FORMATS:
+            try:
+                dt = datetime.strptime(s, fmt)
+                break
+            except ValueError:
+                continue
+    if dt is None:
+        return str(v).strip()
+    return dt.replace(tzinfo=None).strftime("%Y-%m-%dT%H:%M:%S")
 
 
 @dataclass
@@ -90,12 +131,27 @@ class TemplateLayout:
 
 
 @dataclass
+class RowIssue:
+    """A data row missing one or more of the four key columns."""
+    excel_row: int                          # 1-based, as shown in Excel
+    missing: list[str]                      # the column NAMES that are empty
+    context: dict[str, Any]                 # the key values that ARE present
+
+    def describe(self) -> str:
+        have = ", ".join(f"{k}={v!r}" for k, v in self.context.items() if v is not None)
+        return (f"Excel row {self.excel_row}: missing "
+                f"{', '.join(self.missing)}" + (f"  [{have}]" if have else ""))
+
+
+@dataclass
 class ReportGroup:
     imo: str
     report_dt_raw: Any
     form_identifier: str
     main: dict[int, Any]
     events: list[dict[int, Any]] = field(default_factory=list)
+    main_row_no: int = 0
+    issues: list[RowIssue] = field(default_factory=list)
 
     @property
     def key(self) -> str:
@@ -115,10 +171,11 @@ class BunkerRow:
     density: Any = None
     viscosity: Any = None
     sulphur: Any = None
+    excel_row: int = 0
 
     @property
     def key(self) -> str:
-        return f"{self.imo}|{self.fuel_grade}|{_norm_date(self.delivery_dt_raw)}"
+        return f"{self.imo}|{self.fuel_grade}|{_norm_datetime(self.delivery_dt_raw)}"
 
 
 @dataclass
@@ -127,28 +184,7 @@ class WorkbookData:
     bunkers: list[BunkerRow]
     imo: str | None
     layout: TemplateLayout
-
-
-def _norm_date(v: Any) -> str:
-    """Delivery date normalised to YYYY-MM-DD for the bunker dedup key, so a
-    date-only sheet and a later date+time sheet dedupe the same delivery."""
-    if v is None:
-        return ""
-    if hasattr(v, "date"):                       # pandas Timestamp / datetime
-        try:
-            return v.date().isoformat()
-        except Exception:
-            pass
-    s = str(v).strip()
-    from datetime import datetime
-    for fmt in ("%d-%m-%Y %H:%M:%S", "%d-%m-%Y %H:%M", "%d-%m-%Y",
-                "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d",
-                "%d/%m/%Y %H:%M", "%d/%m/%Y"):
-        try:
-            return datetime.strptime(s.split("+")[0].strip(), fmt).date().isoformat()
-        except ValueError:
-            continue
-    return s
+    orphan_issues: list[RowIssue] = field(default_factory=list)
 
 
 def _row_cells(series) -> dict[int, Any]:
@@ -217,7 +253,6 @@ def _build_bunker_layout(raw, colmap: dict) -> tuple[int, ColumnIndex]:
     bmap = colmap.get("bunker") or {}
     delivery_label = bmap.get("delivery_datetime", "Delivery Date")
 
-    # locate the Delivery Date header cell
     dcol = None
     for r in range(min(_HEADER_SCAN_ROWS, len(raw))):
         for c, l in enumerate(_labels_of_row(raw, r)):
@@ -236,10 +271,10 @@ def _build_bunker_layout(raw, colmap: dict) -> tuple[int, ColumnIndex]:
         v = _clean(raw.iloc[r].iloc[dcol])
         if v is None:
             continue
-        if hasattr(v, "date") or _norm_date(v) != _norm(v).replace(" ", ""):
-            if hasattr(v, "date") or re.search(r"\d{2,4}", str(v)):
-                data_start = r
-                break
+        if hasattr(v, "date") or (re.search(r"\d{2,4}", str(v))
+                                  and _norm_datetime(v) != str(v).strip()):
+            data_start = r
+            break
     if data_start is None:
         data_start = min(len(raw), 4)
 
@@ -268,8 +303,10 @@ def read_workbook(path: Path, colmap: dict | None = None) -> WorkbookData:
     imo_label = keyc.get("imo", "IMO Number")
     rdt_label = keyc.get("report_datetime", _D_REPORT_DT)
     fi_label = keyc.get("form_identifier", "Form Identifier")
-    ev_label = (colmap.get("events") or {}).get("event_type", _D_EVENT_TYPE)
-    ev_start_label = (colmap.get("events") or {}).get("startTime", "Event Start Date/Time")
+    voy_label = keyc.get("voyage_number", "Voyage No")
+    ev = colmap.get("events") or {}
+    ev_label = ev.get("event_type", _D_EVENT_TYPE)
+    ev_start_label = ev.get("startTime", "Event Start Date/Time")
 
     with pd.ExcelFile(path) as xl:
         names = list(xl.sheet_names)
@@ -284,25 +321,46 @@ def read_workbook(path: Path, colmap: dict | None = None) -> WorkbookData:
     c_imo = layout.cols.col(imo_label)
     c_rdt = layout.cols.col(rdt_label)
     c_fi = layout.cols.col(fi_label)
+    c_voy = layout.cols.col(voy_label)
     c_ev = layout.cols.col(ev_label)
     c_evs = layout.cols.col(ev_start_label)
     if c_imo is None or c_rdt is None:
         raise ValueError(f"Template is missing an '{imo_label}' or '{rdt_label}' column.")
 
-    data = raw.iloc[layout.data_start:].reset_index(drop=True)
+    # The four key columns every data row must carry.
+    key_checks = [(imo_label, c_imo), (fi_label, c_fi),
+                  (rdt_label, c_rdt), (voy_label, c_voy)]
+
+    data = raw.iloc[layout.data_start:]
 
     def _imo_str(v: Any) -> str:
         s = str(v).strip()
         return s[:-2] if s.endswith(".0") else s
 
     file_imo: str | None = None
-    groups: dict[tuple, list[dict[int, Any]]] = {}
+    orphan_issues: list[RowIssue] = []
+    # gkey -> list of (cells, excel_row, missing)
+    groups: dict[tuple, list[tuple[dict[int, Any], int, list[str]]]] = {}
     order: list[tuple] = []
-    for _, r in data.iterrows():
+
+    for offset, (_, r) in enumerate(data.iterrows()):
+        excel_row = layout.data_start + offset + 1          # 1-based Excel row
         cells = _row_cells(r)
+        if all(v is None for v in cells.values()):
+            continue                                        # blank spacer row
+        missing = [label for label, col in key_checks
+                   if col is None or cells.get(col) is None]
         imo, rdt = cells.get(c_imo), cells.get(c_rdt)
+        ctx = {
+            imo_label: imo,
+            fi_label: cells.get(c_fi) if c_fi is not None else None,
+            rdt_label: rdt,
+            voy_label: cells.get(c_voy) if c_voy is not None else None,
+        }
         if imo is None or rdt is None:
-            continue                              # unidentifiable row: no key
+            # cannot be attributed to a report at all
+            orphan_issues.append(RowIssue(excel_row, missing, ctx))
+            continue
         imo_s = _imo_str(imo)
         if file_imo is None:
             file_imo = imo_s
@@ -310,24 +368,32 @@ def read_workbook(path: Path, colmap: dict | None = None) -> WorkbookData:
         if gkey not in groups:
             groups[gkey] = []
             order.append(gkey)
-        groups[gkey].append(cells)
+        groups[gkey].append((cells, excel_row, missing))
 
     reports: list[ReportGroup] = []
     for gkey in order:
         rows = groups[gkey]
-        mains = [c for c in rows if c_ev is None or c.get(c_ev) is None]
-        events = [c for c in rows if c_ev is not None and c.get(c_ev) is not None]
-        main = mains[0] if mains else rows[0]
+        mains = [t for t in rows if c_ev is None or t[0].get(c_ev) is None]
+        events = [t for t in rows if c_ev is not None and t[0].get(c_ev) is not None]
+        main_cells, main_row_no, _ = mains[0] if mains else rows[0]
         if c_evs is not None:
-            events.sort(key=lambda c: str(c.get(c_evs) or ""))
+            events.sort(key=lambda t: str(t[0].get(c_evs) or ""))
+        issues = [RowIssue(row_no, miss, {
+            imo_label: cells.get(c_imo),
+            fi_label: cells.get(c_fi) if c_fi is not None else None,
+            rdt_label: cells.get(c_rdt),
+            voy_label: cells.get(c_voy) if c_voy is not None else None,
+        }) for cells, row_no, miss in rows if miss]
         reports.append(ReportGroup(
-            imo=gkey[0], report_dt_raw=main.get(c_rdt),
-            form_identifier=str(main.get(c_fi) if c_fi is not None else "" or "").strip(),
-            main=main, events=events,
+            imo=gkey[0], report_dt_raw=main_cells.get(c_rdt),
+            form_identifier=str((main_cells.get(c_fi) if c_fi is not None else "") or "").strip(),
+            main=main_cells, events=[t[0] for t in events],
+            main_row_no=main_row_no, issues=issues,
         ))
 
     bunkers = _read_bunkers(braw, colmap, file_imo) if braw is not None else []
-    return WorkbookData(reports=reports, bunkers=bunkers, imo=file_imo, layout=layout)
+    return WorkbookData(reports=reports, bunkers=bunkers, imo=file_imo,
+                        layout=layout, orphan_issues=orphan_issues)
 
 
 def _read_bunkers(braw, colmap: dict, file_imo: str | None) -> list[BunkerRow]:
@@ -357,5 +423,6 @@ def _read_bunkers(braw, colmap: dict, file_imo: str | None) -> list[BunkerRow]:
             density=cols.value(cells, lab("density", "Density")),
             viscosity=cols.value(cells, lab("viscosity", "Viscosity")),
             sulphur=cols.value(cells, lab("sulphur", "Sulphur")),
+            excel_row=i + 1,
         ))
     return out

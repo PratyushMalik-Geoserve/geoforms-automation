@@ -71,11 +71,20 @@ path is untouched by this one).
 
 ## 4. What the summary tells you
 
-Per vessel/file the run prints counts of: reports sent, bunkers sent, already-sent
-(skipped), reports whose events don't tile the period (needs-attention, still
-sent), and unidentifiable reports skipped (main row missing IMO / Report
-Date/Time, or a blank Form Identifier so the form can't be chosen). A grand total
-closes a `--all` run.
+Per vessel/file the run prints, up front, how many reports/bunkers it is about to
+send vs how many are already sent; then a progress line every 25 items (or one
+line per item with `--verbose`); then a summary with these categories:
+
+| Category | Meaning |
+|---|---|
+| `SENT` / `built (dry-run)` | delivered (or built, on a dry run) |
+| `already` | dedupe: the key is already in `state/<key>.json` |
+| `HELD` | a Departure / Noon-In-Port whose events don't tile the period — not sent |
+| `INCOMPLETE` | a row is missing a mandatory key column — not sent; each offending Excel row is listed |
+| `unroutable` | the Form Identifier isn't one of Noon At Sea / Noon In Port / Arrival / Departure |
+| `failed` | a send error (retried by the mailer first) |
+
+A grand total closes a `--all` run.
 
 ---
 
@@ -106,6 +115,7 @@ either schedule it a few times a day, or add a folder-watch trigger on
 | File didn't move to `excel_ingested/` | Only `--send` runs move it, and only after all rows are processed without an abort. Dry runs never move it. |
 | `NOTE: all sends above SUCCEEDED ... file could not be moved` | The emails went out and are recorded in state; only the file move failed (e.g. the workbook is open in Excel). Close it and move/delete it by hand — re-running is safe, everything already sent is skipped. |
 | Want a line per report | Add `--verbose`; otherwise a progress line prints every 25 items. |
+| `[INCOMPLETE] Excel row N: missing <column>` | That row is missing one of the four mandatory key columns (IMO Number / Form Identifier / Report Date/Time / Voyage No), so its report was **not sent**. Open the `Vessel Report Template` sheet at the row number shown, fill the column, and re-ingest. |
 | Report Date/Time not parsing | Expected format `dd-mm-yyyy HH:MM+HH:MM` (offset included). Fix the cell and re-run. |
 
 ---

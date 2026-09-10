@@ -23,8 +23,5 @@
 - source:     ["VLSFO<=20cst", "VLSFO <= 20cst", "VLSFO (<=20 CST)", RMD80, RME180]
   form_types: ["VLSFO (<=20 CST)", VLSFO]
 
-- source:     [VLSFO]
-  form_types: [VLSFO, "VLSFO (>20 CST)", "VLSFO (<=20 CST)"]
-
 - source:     [HSFO, HFO, RMK500]
   form_types: [HSFO]

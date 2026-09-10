@@ -25,7 +25,8 @@ ALIASES = [
 
 COLMAP = {
     "key_columns": {"imo": "IMO Number", "report_datetime": "Report Date/Time",
-                    "form_identifier": "Form Identifier", "location": "Location"},
+                    "form_identifier": "Form Identifier", "voyage_number": "Voyage No",
+                    "location": "Location"},
     "events": {"event_type": "Event Type",
                "observeddistance": "Event Obs Distance (NM)",
                "startTime": "Event Start Date/Time",
@@ -148,14 +149,98 @@ def test_dedup_keys():
                        form_identifier="Departure", main={}, events=[])
     assert rg.key == "9369928|30-11-2025 01:36+01:00"
     br = R.BunkerRow(imo="9369928", fuel_grade="LGO", delivery_dt_raw="2025-01-18")
-    assert br.key == "9369928|LGO|2025-01-18"
+    assert br.key == "9369928|LGO|2025-01-18T00:00:00"
 
 
-def test_bunker_key_ignores_time_of_day():
-    """A date-only sheet and a later date+time sheet dedupe the same delivery."""
-    a = R.BunkerRow(imo="1", fuel_grade="LGO", delivery_dt_raw="29-07-2026")
-    b = R.BunkerRow(imo="1", fuel_grade="LGO", delivery_dt_raw="29-07-2026 11:30")
-    assert a.key == b.key == "1|LGO|2026-07-29"
+def test_bunker_key_uses_full_datetime():
+    """The delivery time-of-day is part of the key; a date-only cell keys at T00:00:00,
+    and the same instant keys identically however the sheet stores it."""
+    from datetime import datetime
+    date_only = R.BunkerRow(imo="1", fuel_grade="LGO", delivery_dt_raw="29-07-2026")
+    timed = R.BunkerRow(imo="1", fuel_grade="LGO", delivery_dt_raw="29-07-2026 11:30")
+    assert date_only.key == "1|LGO|2026-07-29T00:00:00"
+    assert timed.key == "1|LGO|2026-07-29T11:30:00"
+    assert date_only.key != timed.key
+    # a real datetime cell and its string form agree
+    as_dt = R.BunkerRow(imo="1", fuel_grade="LGO",
+                        delivery_dt_raw=datetime(2026, 7, 29, 11, 30))
+    assert as_dt.key == timed.key
+
+
+# --------------------------------------------------------------------------- #
+# Mandatory key columns (IMO / Form Identifier / Report Date/Time / Voyage No)
+# --------------------------------------------------------------------------- #
+_SYNTH_HEADERS = ["IMO Number", "Voyage No", "Report Date/Time", "Form Identifier",
+                  "Location", "Event Type", "Event Start Date/Time",
+                  "Event End Date/Time", "Start (MT)", "Remaining (MT)"]
+
+
+def _make_workbook(tmp_path, rows):
+    """A minimal template sheet: title row, grade row, header row, then data."""
+    import pandas as pd
+    n = len(_SYNTH_HEADERS)
+    title = [None] * n
+    title[0] = "VESSEL REPORT DATA TEMPLATE"
+    grade = [None] * n
+    grade[_SYNTH_HEADERS.index("Start (MT)")] = "LSMGO"
+    df = pd.DataFrame([title, grade, _SYNTH_HEADERS] + rows)
+    p = tmp_path / "synth.xlsx"
+    with pd.ExcelWriter(p) as w:
+        df.to_excel(w, sheet_name="Vessel Report Template", header=False, index=False)
+    return p
+
+
+def _row(imo=9369928, voy=23, rdt="01-01-2026 12:00+00:00", fi="Noon At Sea",
+         loc="N", ev=None, evs=None, eve=None, start=100.0, rem=99.0):
+    return [imo, voy, rdt, fi, loc, ev, evs, eve, start, rem]
+
+
+def test_missing_voyage_number_flags_report_with_excel_row(tmp_path):
+    p = _make_workbook(tmp_path, [
+        _row(rdt="01-01-2026 12:00+00:00"),                    # Excel row 4: complete
+        _row(rdt="02-01-2026 12:00+00:00", voy=None),          # Excel row 5: no Voyage No
+    ])
+    wb = R.read_workbook(p, COLMAP)
+    assert len(wb.reports) == 2
+    good = [r for r in wb.reports if not r.issues]
+    bad = [r for r in wb.reports if r.issues]
+    assert len(good) == 1 and len(bad) == 1
+    issue = bad[0].issues[0]
+    assert issue.excel_row == 5                                # 1-based, as in Excel
+    assert issue.missing == ["Voyage No"]
+    text = issue.describe()
+    assert "Excel row 5" in text and "Voyage No" in text
+    assert "9369928" in text                                   # context to locate the row
+
+
+def test_missing_form_identifier_is_flagged(tmp_path):
+    p = _make_workbook(tmp_path, [_row(fi=None)])
+    wb = R.read_workbook(p, COLMAP)
+    assert wb.reports[0].issues[0].missing == ["Form Identifier"]
+
+
+def test_row_without_imo_or_report_time_becomes_an_orphan(tmp_path):
+    p = _make_workbook(tmp_path, [_row(), _row(imo=None, rdt=None, voy=None)])
+    wb = R.read_workbook(p, COLMAP)
+    assert len(wb.reports) == 1                # the bad row joins no report
+    assert len(wb.orphan_issues) == 1
+    orphan = wb.orphan_issues[0]
+    assert orphan.excel_row == 5
+    assert "IMO Number" in orphan.missing and "Report Date/Time" in orphan.missing
+
+
+def test_event_row_missing_voyage_flags_the_whole_report(tmp_path):
+    """An incomplete EVENT row must block its report, not be silently dropped."""
+    p = _make_workbook(tmp_path, [
+        _row(rdt="01-01-2026 12:00+00:00"),                            # main row
+        _row(rdt="01-01-2026 12:00+00:00", voy=None, ev="IDLE IN PORT",
+             evs="01-01-2026 00:00+00:00", eve="01-01-2026 12:00+00:00"),
+    ])
+    wb = R.read_workbook(p, COLMAP)
+    assert len(wb.reports) == 1
+    rep = wb.reports[0]
+    assert len(rep.events) == 1                # the event is still attached
+    assert rep.issues and rep.issues[0].excel_row == 5
 
 
 # --------------------------------------------------------------------------- #

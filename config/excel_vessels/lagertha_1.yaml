@@ -10,9 +10,9 @@ vessel_name: Lagertha 1
 vessel_code: LAGA
 client_name: Geoserve
 
-form_html: "forms/excel_ingestion/GeoPerform-LAGERTHA 1.html"
+form_html: "forms/excel_ingestion/GeoPerform-Lagertha 1.html"
 
-# Form fuelType options this vessel uses (fleet file + grades actually populated
-# in its workbook). A sheet fuel name resolves to the first of these that matches
-# via mappings/excel/fuel_aliases.yaml.
-fuel_types: ['VLSFO (>20 CST)', 'LSMGO']
+# Form fuelType options this vessel uses (fleet FuelType-GeoServe + grades
+# actually populated in its workbook). Sheet fuel names resolve to the first of
+# these that matches via mappings/excel/fuel_aliases.yaml.
+fuel_types: ["VLSFO (>20 CST)", "LSMGO"]

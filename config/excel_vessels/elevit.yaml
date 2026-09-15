@@ -12,7 +12,7 @@ client_name: Geoserve
 
 form_html: "forms/excel_ingestion/GeoPerform-ELEVIT.html"
 
-# Form fuelType options this vessel uses (fleet file + grades actually populated
-# in its workbook). A sheet fuel name resolves to the first of these that matches
-# via mappings/excel/fuel_aliases.yaml.
-fuel_types: ['VLSFO (>20 CST)', 'LSMGO']
+# Form fuelType options this vessel uses (fleet FuelType-GeoServe + grades
+# actually populated in its workbook). Sheet fuel names resolve to the first of
+# these that matches via mappings/excel/fuel_aliases.yaml.
+fuel_types: ["VLSFO (>20 CST)", "LSMGO"]

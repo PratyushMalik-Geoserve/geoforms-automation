@@ -265,9 +265,22 @@ def run_file(path: Path, *, send: bool, settings: Settings | None = None,
                         failed=summ.reports_failed)
     prog.close()
 
+    # The bunker form id differs between form builds; resolve it once per vessel.
+    bunker_spec = None
+    for _fid in M.BUNKER_FORM_IDS:
+        try:
+            bunker_spec = spec_for(_fid)
+            break
+        except ValueError:
+            continue
+    if new_bunkers and bunker_spec is None:
+        print(f"    [SKIP  ] {len(new_bunkers)} bunker(s): this vessel's form has none of "
+              f"{list(M.BUNKER_FORM_IDS)}", flush=True)
+        new_bunkers = []
+
     prog = _Progress("bunkers", len(new_bunkers))
     for n, bunker in enumerate(new_bunkers, 1):
-        spec = spec_for("BunkerReportForm")
+        spec = bunker_spec
         fo = M.build_bunker_form_object(spec, vessel, bunker, aliases)
         bdt = M.parse_excel_dt(bunker.delivery_dt_raw)
         grade = str(bunker.fuel_grade or "fuel").replace(" ", "")

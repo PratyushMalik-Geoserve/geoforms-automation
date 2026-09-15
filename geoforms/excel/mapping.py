@@ -32,6 +32,15 @@ FORM_ROUTING = {
 _MAIN_USES = ("propulsion", "maneuver")
 _EVENT_POS_FIELDS = ("startlatitude", "startlongitude", "endlatitude", "endlongitude")
 
+# The bunker form comes in two builds across the fleet, with the same row schema
+# (fuelType, quantitylifted, bdnnumber, fueldensity, fuelsulphurcontent,
+# fuelviscosity) but a different form id and table name:
+#   * "Bunker Report"  -> BunkerReportForm  / gsfueltypeandquantity (+ bdnbiofuel)
+#   * "Bunkering Form" -> BunkeringFormForm / fueltypeandquantity
+# Whichever the vessel's HTML carries is used.
+BUNKER_FORM_IDS = ("BunkerReportForm", "BunkeringFormForm")
+BUNKER_TABLE_FIELDS = ("gsfueltypeandquantity", "fueltypeandquantity")
+
 
 # --------------------------------------------------------------------------- #
 # Scalars / numbers / datetimes
@@ -332,8 +341,10 @@ def build_bunker_form_object(spec: FormSpec, vessel, bunker: BunkerRow,
     if _num(bunker.viscosity) is not None:
         row["fuelviscosity"] = _scalar_str(bunker.viscosity)     # cSt (mm2/s)
     row = {k: v for k, v in row.items() if v not in (None, "")}
-    if "gsfueltypeandquantity" in spec.fields:
-        fo["gsfueltypeandquantity"] = [row]
+    for tbl in BUNKER_TABLE_FIELDS:          # whichever build this vessel's form is
+        if tbl in spec.fields:
+            fo[tbl] = [row]
+            break
     return fo
 
 

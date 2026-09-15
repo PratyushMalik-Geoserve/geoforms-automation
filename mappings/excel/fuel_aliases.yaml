@@ -1,25 +1,41 @@
 # ============================================================================
 #  Fuel-name aliases  (shared across all Excel vessels)
 #
-#  Excel fuel names are not always the form's fuelType option strings. Each group
-#  maps a set of SOURCE names (as they appear in the Excel — Bunker sheet Fuel
-#  Grade, or a report fuel-block label) to an ordered list of candidate FORM
-#  fuel-type options. The chosen option is the first candidate that is also in
-#  the vessel's own `fuel_types` (config/excel_vessels/<key>.yaml).
+#  Each group maps a set of SOURCE names (as they appear in the Excel) to an
+#  ordered list of candidate FORM fuel-type options. The chosen option is the
+#  first candidate that is also in the vessel's own `fuel_types`
+#  (config/excel_vessels/<key>.yaml); if none match, the first candidate is used.
+#  Matching is case-insensitive and ignores surrounding spaces.
 #
-#  Example: a vessel bunkers 'MGO' and its form lists 'LSMGO' -> 'MGO' resolves
-#  to 'LSMGO'. Matching is case-insensitive and ignores surrounding spaces.
+#  TWO kinds of source name flow through here, and BOTH need covering:
+#    1. Bunker sheet 'Fuel Grade'  -> the ShipWatch names: LGO, LFO, LS LFO.
+#       Mapped per data/Besiktas Fleet.xlsx, pairing FuelType-ShipWatch with
+#       FuelType-GeoServe position by position (verified consistent fleet-wide):
+#           LGO -> LSMGO      LFO -> VLSFO (>20 CST)      LS LFO -> VLSFO (<=20 CST)
+#    2. Report fuel-block labels (row 1 of 'Vessel Report Template') -> LSMGO,
+#       VLSFO>20cst, VLSFO<=20cst. These are NOT the form's option strings
+#       ("VLSFO>20cst" != "VLSFO (>20 CST)"), so they must be aliased too or the
+#       fuel type renders blank on the report forms.
 #
-#  Add more groups over time (multiple names on the left, multiple on the right).
+#  The two VLSFO viscosity bands are kept in SEPARATE groups: a vessel whose form
+#  offers both must not have one band collapse onto the other.
 # ============================================================================
-- source:     [LGO]
-  form_types: [LSMGO]
 
-# The two VLSFO viscosity bands are kept in SEPARATE groups: a vessel whose form
-# offers both must not have one band collapse onto the other.
-- source:     ["LFO"]
-  form_types: ["VLSFO (>20 CST)"]
+# --- distillate -------------------------------------------------------------
+- source:     [LGO, LSMGO, MGO, MDO, DMA, DMB]
+  form_types: [LSMGO, MGO, MDO]
 
-- source:     ["LS LFO"]
-  form_types: ["VLSFO (<=20 CST)"]
+# --- VLSFO, high viscosity band --------------------------------------------
+- source:     [LFO, "VLSFO>20cst", "VLSFO > 20cst", "VLSFO (>20 CST)", RMG380, RMK380]
+  form_types: ["VLSFO (>20 CST)", VLSFO]
 
+# --- VLSFO, low viscosity band ---------------------------------------------
+- source:     ["LS LFO", "LSLFO", "VLSFO<=20cst", "VLSFO <= 20cst", "VLSFO (<=20 CST)", RMD80, RME180]
+  form_types: ["VLSFO (<=20 CST)", VLSFO]
+
+# --- generic / residual -----------------------------------------------------
+- source:     [VLSFO]
+  form_types: [VLSFO, "VLSFO (>20 CST)", "VLSFO (<=20 CST)"]
+
+- source:     [HSFO, HFO, RMK500]
+  form_types: [HSFO]

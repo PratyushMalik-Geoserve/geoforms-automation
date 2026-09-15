@@ -104,6 +104,43 @@ def test_resolve_fuel_vlsfo_bands_do_not_collapse():
     assert M.resolve_fuel("VLSFO<=20cst", types, ALIASES) == "VLSFO (<=20 CST)"
 
 
+def test_bunker_form_variants_are_both_supported():
+    """The fleet carries two bunker-form builds with the same row schema but a
+    different form id and table name; both must be filled."""
+    assert M.BUNKER_FORM_IDS == ("BunkerReportForm", "BunkeringFormForm")
+    assert M.BUNKER_TABLE_FIELDS == ("gsfueltypeandquantity", "fueltypeandquantity")
+
+    class _F:
+        def __init__(s, names): s.fields = {n: None for n in names}
+        metadata = {}
+    class _V:
+        fuel_types = ["LSMGO"]
+    bunker = R.BunkerRow(imo="1", fuel_grade="LGO", delivery_dt_raw="29-07-2026 11:30",
+                         qty_bdn=100.0, density=0.87)
+    for tbl in M.BUNKER_TABLE_FIELDS:
+        spec = _F(["reporttime", "port", tbl])
+        fo = M.build_bunker_form_object(spec, _V(), bunker, ALIASES)
+        assert tbl in fo, f"{tbl} not filled"
+        assert fo[tbl][0]["fuelType"] == "LSMGO"
+        assert fo[tbl][0]["quantitylifted"] == "100.00"
+        assert fo[tbl][0]["fueldensity"] == "870"      # MT/m3 -> kg/m3
+
+
+def test_report_fuel_block_labels_resolve_to_form_options():
+    """The report sheet labels VLSFO>20cst / VLSFO<=20cst are NOT the form's
+    option strings, so they must be aliased or the fuel type renders blank."""
+    from geoforms.excel.config import load_fuel_aliases
+    al = load_fuel_aliases()
+    types = ["VLSFO (<=20 CST)", "VLSFO (>20 CST)", "LSMGO"]
+    assert M.resolve_fuel("VLSFO>20cst", types, al) == "VLSFO (>20 CST)"
+    assert M.resolve_fuel("VLSFO<=20cst", types, al) == "VLSFO (<=20 CST)"
+    assert M.resolve_fuel("LSMGO", types, al) == "LSMGO"
+    # bunker-sheet ShipWatch names (data/Besiktas Fleet.xlsx)
+    assert M.resolve_fuel("LFO", types, al) == "VLSFO (>20 CST)"
+    assert M.resolve_fuel("LS LFO", types, al) == "VLSFO (<=20 CST)"
+    assert M.resolve_fuel("LGO", types, al) == "LSMGO"
+
+
 def test_resolve_fuel_identity_and_passthrough():
     assert M.resolve_fuel("LSMGO", ["LSMGO"], ALIASES) == "LSMGO"
     assert M.resolve_fuel("WEIRDFUEL", ["LSMGO"], ALIASES) == "WEIRDFUEL"

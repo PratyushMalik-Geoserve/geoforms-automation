@@ -1,21 +1,18 @@
 # ============================================================================
-#  Excel-ingestion vessel: BOYNE
-#  One file per vessel. The `imo` here is matched to the IMO column in an
-#  incoming workbook to route the file to this config. Copy this file to add
-#  another vessel.
+#  Excel-ingestion vessel: ALAND
+#  Generated from data/Besiktas Fleet.xlsx. The `imo` is matched to the IMO
+#  column in an incoming workbook to route the file to this config.
 # ============================================================================
 
 key: aland
-imo: "9487380"                 # matched to the workbook's IMO column
+imo: "9487380"
 vessel_name: Aland
 vessel_code: ALAN
-client_name: Geoserve          # -> recipient forms@geoserves.com (only 'abb' differs)
+client_name: Geoserve
 
-# This vessel's offline form HTML (relative to repo root).
 form_html: "forms/excel_ingestion/GeoPerform-ALAND.html"
 
-# The form fuelType options this vessel actually uses. A bunker/report fuel name
-# is resolved (via mappings/excel/fuel_aliases.yaml) to the first candidate that
-# appears in this list. The two VLSFO viscosity bands have separate alias groups,
-# so each maps to its own option rather than collapsing onto the first.
-fuel_types: [LSMGO, VLSFO (>20 CST)]
+# Form fuelType options this vessel uses (fleet file + grades actually populated
+# in its workbook). A sheet fuel name resolves to the first of these that matches
+# via mappings/excel/fuel_aliases.yaml.
+fuel_types: ['VLSFO (>20 CST)', 'LSMGO']

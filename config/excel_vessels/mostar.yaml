@@ -1,0 +1,18 @@
+# ============================================================================
+#  Excel-ingestion vessel: MOSTAR
+#  Generated from data/Besiktas Fleet.xlsx. The `imo` is matched to the IMO
+#  column in an incoming workbook to route the file to this config.
+# ============================================================================
+
+key: mostar
+imo: "9313474"
+vessel_name: Mostar
+vessel_code: MOAR
+client_name: Geoserve
+
+form_html: "forms/excel_ingestion/GeoPerform-MOSTAR.html"
+
+# Form fuelType options this vessel uses (fleet file + grades actually populated
+# in its workbook). A sheet fuel name resolves to the first of these that matches
+# via mappings/excel/fuel_aliases.yaml.
+fuel_types: ['VLSFO (<=20 CST)', 'VLSFO (>20 CST)', 'LSMGO']

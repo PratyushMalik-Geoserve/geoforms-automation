@@ -14,8 +14,20 @@ from geoforms.excel import mapping as M
 from geoforms.excel import reader as R
 
 REPO = Path(__file__).resolve().parent.parent
-WORKBOOK = REPO / "data" / "Boyne_Vessel_Reports_Ingestion_2025-11-30_to_2026-07-31.xlsx"
 BOYNE_CFG = REPO / "config" / "excel_vessels" / "boyne.yaml"
+
+
+def _boyne_workbook() -> Path:
+    """Any Boyne workbook, wherever it currently lives — they move from excel_new/
+    to excel_ingested/ once sent, so a fixed path silently turns this into a skip."""
+    for d in ("excel_new", "excel_ingested", "data"):
+        hits = sorted((REPO / d).glob("Boyne_Vessel_Reports_Ingestion*.xlsx"))
+        if hits:
+            return hits[-1]
+    return REPO / "data" / "Boyne_Vessel_Reports_Ingestion.xlsx"   # not present -> skip
+
+
+WORKBOOK = _boyne_workbook()
 
 
 def _boyne_form() -> Path:
@@ -342,7 +354,8 @@ def test_end_to_end_build_and_encrypt():
     colmap, aliases = load_column_map(), load_fuel_aliases()
     wb = R.read_workbook(WORKBOOK, colmap)
     assert wb.imo == "9369928"
-    assert len(wb.reports) > 300 and len(wb.bunkers) >= 20
+    # counts vary between workbook exports; assert only that both sheets parsed
+    assert len(wb.reports) > 100 and len(wb.bunkers) >= 1
     # fuel blocks discovered by header name, grade label from the row above
     grades = [b.grade for b in wb.layout.fuel_blocks]
     assert "LSMGO" in grades

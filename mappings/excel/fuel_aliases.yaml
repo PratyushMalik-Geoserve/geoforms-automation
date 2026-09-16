@@ -27,15 +27,8 @@
 
 # --- VLSFO, high viscosity band --------------------------------------------
 - source:     [LFO, "VLSFO>20cst", "VLSFO > 20cst", "VLSFO (>20 CST)", RMG380, RMK380]
-  form_types: ["VLSFO (>20 CST)", VLSFO]
+  form_types: ["VLSFO (>20 CST)"]
 
 # --- VLSFO, low viscosity band ---------------------------------------------
 - source:     ["LS LFO", "LSLFO", "VLSFO<=20cst", "VLSFO <= 20cst", "VLSFO (<=20 CST)", RMD80, RME180]
-  form_types: ["VLSFO (<=20 CST)", VLSFO]
-
-# --- generic / residual -----------------------------------------------------
-- source:     [VLSFO]
-  form_types: [VLSFO, "VLSFO (>20 CST)", "VLSFO (<=20 CST)"]
-
-- source:     [HSFO, HFO, RMK500]
-  form_types: [HSFO]
+  form_types: ["VLSFO (<=20 CST)"]

@@ -1,0 +1,25 @@
+# ============================================================================
+#  Excel-ingestion vessel: BESIKTAS ZEALAND
+#  Generated from data/Besiktas Fleet.xlsx. The `imo` is matched to the IMO
+#  column in an incoming workbook to route the file to this config.
+# ============================================================================
+
+key: besiktas_zealand
+imo: "9431044"
+vessel_name: Besiktas Zealand
+vessel_code: BEZE
+client_name: Geoserve
+
+form_html: "forms/excel_ingestion/GeoPerform-BESIKTAS ZEALAND.html"
+
+# Form fuelType options this vessel uses, per the workbook's fuel-block columns.
+#
+# BIOFUEL NOTE: this vessel also burns biofuels whose names are per-bunkering
+# strings (e.g. BEZE-LIS-091120252020 = vessel code + port + bunkering date/time).
+# Those are NEVER dropdown options — on the form the bio fuel type is a manual
+# text entry — so they are deliberately NOT listed here and NOT aliased in
+# mappings/excel/fuel_aliases.yaml. An unrecognised fuel name falls through
+# resolve_fuel() unchanged and is emitted verbatim, which is exactly what the
+# form expects. Nothing needs updating when a new biofuel is bunkered: the new
+# column name in the workbook carries straight through.
+fuel_types: ["LSMGO", "VLSFO (>20 CST)"]

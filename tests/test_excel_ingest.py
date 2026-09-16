@@ -131,7 +131,7 @@ def test_bunker_form_variants_are_both_supported():
                          qty_bdn=100.0, density=0.87)
     for tbl in M.BUNKER_TABLE_FIELDS:
         spec = _F(["reporttime", "port", tbl])
-        fo = M.build_bunker_form_object(spec, _V(), bunker, ALIASES)
+        fo, _res = M.build_bunker_form_object(spec, _V(), bunker, ALIASES)
         assert tbl in fo, f"{tbl} not filled"
         assert fo[tbl][0]["fuelType"] == "LSMGO"
         assert fo[tbl][0]["quantitylifted"] == "100.00"
@@ -363,7 +363,8 @@ def test_end_to_end_build_and_encrypt():
     vessel = ExcelVesselConfig.from_file(BOYNE_CFG)
     dep = next(r for r in wb.reports if r.form_identifier == "Departure")
     spec = load_formspec(str(vessel.form_html), "DepartureNoticeForm")
-    fo, _loc = M.build_report_form_object(spec, vessel, dep, colmap, aliases, wb.layout)
+    fo, _loc, badfuel = M.build_report_form_object(spec, vessel, dep, colmap, aliases, wb.layout)
+    assert not badfuel
 
     # nested per-event fuel table present + consumption rule, no adjustment
     evs = fo["inporteventrobdetails"]
@@ -382,7 +383,7 @@ def test_end_to_end_build_and_encrypt():
     for r in wb.reports:
         bar = M._num(wb.layout.cols.value(r.main, scav_label))
         if r.form_identifier.startswith("Noon") and bar is not None:
-            nfo, _ = M.build_report_form_object(nspec, vessel, r, colmap, aliases, wb.layout)
+            nfo, _, _bf = M.build_report_form_object(nspec, vessel, r, colmap, aliases, wb.layout)
             assert abs(float(nfo["scavengeairpressuremmwg"]) - round(bar * 10197.16, 1)) < 0.5
             meh = wb.layout.cols.value(r.main, meh_label)
             if M._num(meh) is not None:
@@ -392,10 +393,59 @@ def test_end_to_end_build_and_encrypt():
 
     # bunker: LGO -> LSMGO, BDN qty, density MT/m3 -> kg/m3 (x1000)
     bspec = load_formspec(str(vessel.form_html), "BunkerReportForm")
-    bfo = M.build_bunker_form_object(bspec, vessel, wb.bunkers[0], aliases)
+    bfo, _bres = M.build_bunker_form_object(bspec, vessel, wb.bunkers[0], aliases)
     frow = bfo["gsfueltypeandquantity"][0]
     assert frow["fuelType"] == "LSMGO"
     if M._num(wb.bunkers[0].density) is not None:
         assert float(frow["fueldensity"]) == M._num(wb.bunkers[0].density) * 1000
     if M._num(wb.bunkers[0].qty_bdn) is not None:
         assert frow["quantitylifted"] == M._fmt2(wb.bunkers[0].qty_bdn)
+
+
+# --------------------------------------------------------------------------- #
+# Fuel must resolve to a type the vessel's own form offers
+# --------------------------------------------------------------------------- #
+FORM_WITH = '... "LSMGO" ... "VLSFO (>20 CST)" ...'      # stands in for a form HTML
+FORM_WITHOUT = '... "MGO" ... "HSFO" ...'
+
+
+def test_fuel_prefers_a_type_the_form_offers():
+    """The winner must be available in the form; config picks among those."""
+    r = M.resolve_fuel_detailed("LGO", ["LSMGO"], ALIASES, FORM_WITH)
+    assert r.ok and r.value == "LSMGO" and not r.manual
+
+
+def test_fuel_config_disambiguates_only_among_form_options():
+    """MDO is configured but absent from the form -> the available one wins."""
+    aliases = [{"source": ["LGO"], "form_types": ["LSMGO", "MDO"]}]
+    r = M.resolve_fuel_detailed("LGO", ["MDO"], aliases, FORM_WITH)
+    assert r.ok and r.value == "LSMGO"
+
+
+def test_fuel_unavailable_in_form_is_an_error_not_a_forced_guess():
+    """Previously this silently forced form_types[0]; now it blocks the report."""
+    r = M.resolve_fuel_detailed("VLSFO>20cst", ["VLSFO (>20 CST)"], ALIASES, FORM_WITHOUT)
+    assert r.ok is False and r.value is None
+    assert "VLSFO (>20 CST)" in r.candidates
+    assert "not" in r.describe("X.html").lower() or "none" in r.describe("X.html").lower()
+
+
+def test_biofuel_passes_through_as_manual_entry():
+    """Names in no alias group are manual text entries and must NOT be blocked."""
+    r = M.resolve_fuel_detailed("BEZE-LIS-091120252020", ["LSMGO"], ALIASES, FORM_WITH)
+    assert r.ok and r.manual and r.value == "BEZE-LIS-091120252020"
+
+
+def test_unresolvable_fuel_blocks_only_records_that_use_it():
+    """A block with no data for this record must not block it."""
+    block = R.FuelBlock(grade="VLSFO>20cst", cols=_ci({
+        "Start (MT)": 100, "Remaining (MT)": 101, "Propulsion (MT)": 102}))
+    layout = _layout(blocks=[block])
+    fb = COLMAP["fuel_block"]
+    res = {"VLSFO>20cst": M.resolve_fuel_detailed("VLSFO>20cst", [], ALIASES, FORM_WITHOUT)}
+    empty, used = set(), set()
+    M._fuel_rows({}, layout, fb, [], ALIASES, nested=False, resolutions=res, unresolved=empty)
+    M._fuel_rows({100: 50.0, 101: 40.0}, layout, fb, [], ALIASES,
+                 nested=False, resolutions=res, unresolved=used)
+    assert empty == set()                 # no data in that block -> not blocked
+    assert used == {"VLSFO>20cst"}        # block carries data -> blocked

@@ -15,4 +15,4 @@ form_html: "forms/excel_ingestion/GeoPerform-BESIKTAS AZERBAIJAN.html"
 # Form fuelType options this vessel uses (fleet FuelType-GeoServe + grades
 # actually populated in its workbook). Sheet fuel names resolve to the first of
 # these that matches via mappings/excel/fuel_aliases.yaml.
-fuel_types: ["VLSFO (>20 CST)"]
+fuel_types: ["VLSFO (>20 CST)", "LSMGO"]

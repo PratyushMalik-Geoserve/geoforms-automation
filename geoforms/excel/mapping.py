@@ -13,6 +13,7 @@ Consumption rule (per requirement):
 """
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
@@ -122,22 +123,81 @@ def _epoch(dt: datetime | None) -> float | None:
 # --------------------------------------------------------------------------- #
 # Fuel-grade resolution
 # --------------------------------------------------------------------------- #
-def resolve_fuel(name: Any, vessel_fuel_types: list[str], aliases: list[dict]) -> str | None:
+@dataclass
+class FuelResolution:
+    """How one Excel fuel name resolved against a vessel's form."""
+    source: str
+    value: str | None = None     # what to write into fuelType
+    ok: bool = True              # False -> the report must NOT be sent
+    manual: bool = False         # True -> biofuel / manual text entry (not a dropdown option)
+    candidates: list[str] = field(default_factory=list)   # what the alias table offered
+    reason: str = ""
+
+    def describe(self, form_name: str = "") -> str:
+        if self.ok:
+            return f"{self.source!r} -> {self.value!r}" + ("  [manual text]" if self.manual else "")
+        return (f"fuel column {self.source!r}: none of its mapped form types "
+                f"{self.candidates} exist in {form_name or 'the vessel form'}")
+
+
+def form_offers(form_html: str, option: str) -> bool:
+    """Is `option` an actual selectable fuel type in this vessel's form?
+
+    The fuelType dropdowns are built by the form's own JS, so the options aren't
+    in the static markup as <option> tags. They ARE present as exact quoted
+    literals, so an exact-literal lookup is both precise and robust (safer than
+    trying to scrape/guess the whole option list)."""
+    return f'"{option}"' in form_html
+
+
+def resolve_fuel_detailed(name: Any, vessel_fuel_types: list[str], aliases: list[dict],
+                          form_html: str | None = None) -> FuelResolution:
+    """Resolve an Excel fuel name to the fuelType string to put on the form.
+
+    Rules:
+      1. If the name is in an alias group, the winner must be one of that group's
+         form_types that the VESSEL'S FORM ACTUALLY OFFERS. Among those, a type
+         listed in the vessel's `fuel_types` wins (that's what the config is for).
+      2. If the alias group matched but NONE of its form_types exist in the form,
+         that is an ERROR -- we do not force the first candidate onto a form that
+         cannot accept it. The report is blocked so it can be fixed first.
+      3. A name in no alias group is a manual text entry (biofuel: the fuel type
+         is typed by hand on the form, e.g. BEZE-LIS-091120252020) and passes
+         through verbatim.
+    """
     if name is None or str(name).strip() == "":
-        return None
-    key = str(name).strip().lower()
+        return FuelResolution(source=str(name), value=None, ok=True)
+    src = str(name).strip()
+    key = src.lower()
+
     for grp in aliases:
         srcs = [str(s).strip().lower() for s in (grp.get("source") or [])]
-        if key in srcs:
-            cands = list(grp.get("form_types") or [])
-            for c in cands:
-                if c in vessel_fuel_types:
-                    return c
-            return cands[0] if cands else None
-    for ft in vessel_fuel_types:            # name already a form fuel type
+        if key not in srcs:
+            continue
+        cands = [str(c) for c in (grp.get("form_types") or [])]
+        # Without the form we can't verify; keep the old preference order.
+        available = [c for c in cands if form_html is None or form_offers(form_html, c)]
+        if not available:
+            return FuelResolution(source=src, value=None, ok=False, candidates=cands,
+                                  reason="no mapped form type is available in the form")
+        for c in available:                  # config picks among what the form offers
+            if c in vessel_fuel_types:
+                return FuelResolution(source=src, value=c, candidates=cands)
+        return FuelResolution(source=src, value=available[0], candidates=cands)
+
+    for ft in vessel_fuel_types:             # already a form fuel type
         if ft.lower() == key:
-            return ft
-    return str(name).strip()                 # last resort: pass through
+            return FuelResolution(source=src, value=ft)
+    if form_html is not None and form_offers(form_html, src):
+        return FuelResolution(source=src, value=src)
+    # not a known fuel at all -> manual text entry (biofuel)
+    return FuelResolution(source=src, value=src, manual=True)
+
+
+def resolve_fuel(name: Any, vessel_fuel_types: list[str], aliases: list[dict],
+                 form_html: str | None = None) -> str | None:
+    """Back-compatible helper: just the resolved value (None when unresolvable)."""
+    return resolve_fuel_detailed(name, vessel_fuel_types, aliases, form_html).value
 
 
 # --------------------------------------------------------------------------- #
@@ -182,16 +242,38 @@ def _fuel_row(cells: dict[int, Any], block: FuelBlock, fuel_type: str,
 
 
 def _fuel_rows(cells: dict[int, Any], layout: TemplateLayout, fb: dict,
-               fuel_types: list[str], aliases: list[dict], *, nested: bool) -> list[dict]:
+               fuel_types: list[str], aliases: list[dict], *, nested: bool,
+               resolutions: dict[str, FuelResolution] | None = None,
+               unresolved: set[str] | None = None) -> list[dict]:
+    """Fuel rows for one record. A block whose fuel name could not be resolved to
+    a form option is recorded in `unresolved` (and its row omitted) so the caller
+    can refuse to send the report."""
     rows = []
     for block in layout.fuel_blocks:
-        ftype = resolve_fuel(block.grade, fuel_types, aliases)
-        if not ftype:
+        res = (resolutions or {}).get(block.grade)
+        if res is None:
+            res = resolve_fuel_detailed(block.grade, fuel_types, aliases)
+        if not res.ok:
+            # only a problem for THIS record if the block actually carries data
+            if _fuel_row(cells, block, "?", fb, nested=nested) and unresolved is not None:
+                unresolved.add(block.grade)
             continue
-        row = _fuel_row(cells, block, ftype, fb, nested=nested)
+        if not res.value:
+            continue
+        row = _fuel_row(cells, block, res.value, fb, nested=nested)
         if row:
             rows.append(row)
     return rows
+
+
+def resolve_workbook_fuels(layout: TemplateLayout, bunker_grades, vessel,
+                           aliases: list[dict], form_html: str) -> dict[str, FuelResolution]:
+    """Resolve every distinct fuel name in a workbook once, up front."""
+    out: dict[str, FuelResolution] = {}
+    for name in [b.grade for b in layout.fuel_blocks] + list(bunker_grades):
+        if name and name not in out:
+            out[name] = resolve_fuel_detailed(name, vessel.fuel_types, aliases, form_html)
+    return out
 
 
 # --------------------------------------------------------------------------- #
@@ -205,7 +287,9 @@ def _pick_table(spec: FormSpec, atsea: str, inport: str, at_sea: bool) -> str | 
 
 
 def _event_rows(events: list[dict], at_sea: bool, layout: TemplateLayout, colmap: dict,
-                fuel_types: list[str], aliases: list[dict]) -> list[dict]:
+                fuel_types: list[str], aliases: list[dict],
+                resolutions: dict[str, FuelResolution] | None = None,
+                unresolved: set[str] | None = None) -> list[dict]:
     ev = colmap.get("events") or {}
     fb = colmap.get("fuel_block") or {}
     cols = layout.cols
@@ -228,7 +312,8 @@ def _event_rows(events: list[dict], at_sea: bool, layout: TemplateLayout, colmap
             val = _scalar_str(cols.value(row, ev.get(fld)))
             if val:
                 obj[fld] = val
-        sub = _fuel_rows(row, layout, fb, fuel_types, aliases, nested=True)
+        sub = _fuel_rows(row, layout, fb, fuel_types, aliases, nested=True,
+                         resolutions=resolutions, unresolved=unresolved)
         if sub:
             obj[sub_key] = sub
         out.append({k: v for k, v in obj.items() if v is not None})
@@ -239,9 +324,13 @@ def _event_rows(events: list[dict], at_sea: bool, layout: TemplateLayout, colmap
 # Report form object
 # --------------------------------------------------------------------------- #
 def build_report_form_object(spec: FormSpec, vessel, report: ReportGroup, colmap: dict,
-                             aliases: list[dict], layout: TemplateLayout) -> tuple[dict, str]:
-    """Return (form_object, location). location is '' when the form has no
-    location field (arrival/departure)."""
+                             aliases: list[dict], layout: TemplateLayout,
+                             resolutions: dict[str, FuelResolution] | None = None
+                             ) -> tuple[dict, str, set[str]]:
+    """Return (form_object, location, unresolved_fuels). A non-empty
+    unresolved_fuels means this report must NOT be sent: one of its populated fuel
+    columns has no valid fuel type on this vessel's form."""
+    unresolved: set[str] = set()
     main = report.main
     cols = layout.cols
     fo: dict[str, Any] = dict(spec.metadata)
@@ -299,7 +388,8 @@ def build_report_form_object(spec: FormSpec, vessel, report: ReportGroup, colmap
     fb = colmap.get("fuel_block") or {}
     bunker_tbl = _pick_table(spec, "atseabunkerrobdetails", "inportbunkerrobdetails", at_sea)
     if bunker_tbl:
-        rows = _fuel_rows(main, layout, fb, vessel.fuel_types, aliases, nested=False)
+        rows = _fuel_rows(main, layout, fb, vessel.fuel_types, aliases, nested=False,
+                          resolutions=resolutions, unresolved=unresolved)
         if rows:
             fo[bunker_tbl] = rows
 
@@ -307,18 +397,21 @@ def build_report_form_object(spec: FormSpec, vessel, report: ReportGroup, colmap
     event_tbl = _pick_table(spec, "atseaeventrobdetails", "inporteventrobdetails", at_sea)
     if event_tbl and report.events:
         rows = _event_rows(report.events, event_tbl == "atseaeventrobdetails",
-                           layout, colmap, vessel.fuel_types, aliases)
+                           layout, colmap, vessel.fuel_types, aliases,
+                           resolutions=resolutions, unresolved=unresolved)
         if rows:
             fo[event_tbl] = rows
 
-    return fo, location
+    return fo, location, unresolved
 
 
 # --------------------------------------------------------------------------- #
 # Bunker form object
 # --------------------------------------------------------------------------- #
 def build_bunker_form_object(spec: FormSpec, vessel, bunker: BunkerRow,
-                             aliases: list[dict]) -> dict:
+                             aliases: list[dict],
+                             resolutions: dict[str, FuelResolution] | None = None
+                             ) -> tuple[dict, FuelResolution]:
     fo: dict[str, Any] = dict(spec.metadata)
     if "reporttime" in spec.fields:
         iso = to_form_iso(parse_excel_dt(bunker.delivery_dt_raw))
@@ -329,7 +422,9 @@ def build_bunker_form_object(spec: FormSpec, vessel, bunker: BunkerRow,
     if "mainremarks" in spec.fields:
         fo["mainremarks"] = ""
 
-    ftype = resolve_fuel(bunker.fuel_grade, vessel.fuel_types, aliases)
+    res = ((resolutions or {}).get(str(bunker.fuel_grade).strip())
+           or resolve_fuel_detailed(bunker.fuel_grade, vessel.fuel_types, aliases))
+    ftype = res.value
     row: dict[str, Any] = {"fuelType": ftype}
     qty = _fmt2(bunker.qty_bdn)                 # BDN figure
     if qty:
@@ -345,7 +440,7 @@ def build_bunker_form_object(spec: FormSpec, vessel, bunker: BunkerRow,
         if tbl in spec.fields:
             fo[tbl] = [row]
             break
-    return fo
+    return fo, res
 
 
 # --------------------------------------------------------------------------- #

@@ -89,13 +89,37 @@ type is the first candidate that is in the vessel's `fuel_types`.
 # add more groups over time
 ```
 
-Example: a vessel bunkers `MGO`; its form lists `LSMGO` → `MGO` resolves to
-`LSMGO`. For Boyne, `LGO` → candidates `[LSMGO, MDO]` → `LSMGO` (the only fuel in
-Boyne's `fuel_types`).
+Resolution rules, in order:
 
-The report-template fuel blocks are already labelled with form-native grades
-(`LSMGO`, `VLSFO>20cst`, `VLSFO<=20cst`) and snap directly to the form options;
-they pass through the same alias resolver so a future mismatch is handled too.
+1. **The winner must be a type the vessel's own form actually offers.** Among
+   those, one listed in the vessel's `fuel_types` wins — that is what the config
+   is for (it disambiguates, it does not decide on its own).
+2. **If the name matched a group but none of that group's `form_types` exist in
+   the form, that is an error.** The old behaviour forced the first candidate
+   onto a form that could not accept it, and the fuel type silently rendered
+   blank. Now the affected records are **not sent** and the run reports it (see
+   §6.2).
+3. **A name in no alias group is a manual text entry and passes through
+   verbatim.** This is how biofuels work: their fuel type is typed by hand on the
+   form, so it is never a dropdown option (see §4.1).
+
+Both the bunker-sheet names (`LGO`, `LFO`, `LS LFO`) and the report-sheet block
+labels (`LSMGO`, `VLSFO>20cst`, `VLSFO<=20cst`) go through this table — the block
+labels are *not* the form's option strings, so they must be aliased.
+
+### 4.1 Biofuels
+Some vessels burn biofuels whose fuel type is a per-bunkering string — vessel
+code + port + bunkering date/time, e.g. `BEZE-LIS-091120252020`. On the form
+these are a **manual text entry**, never a dropdown option, so:
+- do **not** add them to `fuel_aliases.yaml` (they are unbounded, one per
+  bunkering), and
+- do **not** list them in a vessel's `fuel_types`.
+
+They match no alias group, so rule 3 emits them verbatim — exactly what the form
+expects. Nothing needs updating when a new biofuel is bunkered: the new column
+name in the workbook carries straight through. The trade-off is that a *typo* in
+a fuel column name also looks like a manual entry and passes through, so it
+cannot be auto-detected.
 
 ---
 
@@ -220,6 +244,32 @@ Fully blank spacer rows are ignored.
 Reports already delivered are skipped first, so INCOMPLETE only ever lists rows
 that are actually blocking a pending send. Apart from these four columns the
 sheet is trusted — other blank fields are not flagged.
+
+### 6.2 Fuel validation (FUEL)
+Every fuel column must resolve to a fuel type the vessel's **own form** offers
+(biofuels excepted — see §4.1). If a column's alias group maps only to types the
+form does not have, the affected records are **not sent** and the run reports
+which column, which form, and which Excel rows:
+
+```
+[FUEL  ] fuel column 'VLSFO>20cst': none of its mapped form types
+         ['VLSFO (>20 CST)'] exist in GeoPerform-X.html  -- affected reports NOT SENT
+...
+FUEL MISMATCH — 12 record(s) NOT SENT, 1 fuel column(s) affected:
+    - fuel column 'VLSFO>20cst': none of its mapped form types [...] exist in ...
+      affects 12 record(s); Excel rows: 4, 7, 8, 10, 13, 16, 18, 20 ...
+  TO FIX, either:
+    (a) correct the fuel column name in the Excel ...
+    (b) add that vessel's actual form fuel type to the matching group's
+        form_types in mappings/excel/fuel_aliases.yaml, or
+    (c) if this fuel really is a manual-entry biofuel, remove its name from
+        the alias table so it passes through verbatim.
+```
+
+Only records that actually carry data in the offending fuel column are blocked —
+a report with no value in that column still sends. The alert is printed once per
+fuel column (not once per record), so a fleet-wide mismatch can't flood the
+output. **Run the dry run until `FUEL 0` before sending.**
 
 A **dry run never advances state and never moves the file**, so it is a safe,
 repeatable preview.

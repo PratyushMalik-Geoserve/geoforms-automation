@@ -81,6 +81,7 @@ line per item with `--verbose`); then a summary with these categories:
 | `already` | dedupe: the key is already in `state/<key>.json` |
 | `HELD` | a Departure / Noon-In-Port whose events don't tile the period — not sent |
 | `INCOMPLETE` | a row is missing a mandatory key column — not sent; each offending Excel row is listed |
+| `FUEL` | a fuel column maps to no fuel type this vessel's form offers — not sent; the column, form and affected Excel rows are listed |
 | `unroutable` | the Form Identifier isn't one of Noon At Sea / Noon In Port / Arrival / Departure |
 | `failed` | a send error (retried by the mailer first) |
 
@@ -116,6 +117,7 @@ either schedule it a few times a day, or add a folder-watch trigger on
 | `NOTE: all sends above SUCCEEDED ... file could not be moved` | The emails went out and are recorded in state; only the file move failed (e.g. the workbook is open in Excel). Close it and move/delete it by hand — re-running is safe, everything already sent is skipped. |
 | Want a line per report | Add `--verbose`; otherwise a live counter updates in place (terminal) or prints every 25 items (redirected log). |
 | A big send looks slow / stalled | Expected: Graph is rate-limited to one email every `GRAPH_SEND_MIN_INTERVAL_S` (default 2.0s), so ~350 emails take ~12 min. The run prints the estimate up front and the counter ticks per email. Raise/lower via `.env`. |
+| `[FUEL  ] fuel column 'X': none of its mapped form types [...] exist in <form>.html` | That fuel column resolves only to types this vessel's form doesn't offer, so those records were **not sent**. Fix by (a) correcting the column name in the Excel, (b) adding the vessel's real form fuel type to that group's `form_types` in `mappings/excel/fuel_aliases.yaml`, or (c) if it's genuinely a manual-entry biofuel, removing its name from the alias table so it passes through verbatim. Re-run the dry run until `FUEL` is 0. |
 | `[INCOMPLETE] Excel row N: missing <column>` | That row is missing one of the four mandatory key columns (IMO Number / Form Identifier / Report Date/Time / Voyage No), so its report was **not sent**. Open the `Vessel Report Template` sheet at the row number shown, fill the column, and re-ingest. |
 | Report Date/Time not parsing | Expected format `dd-mm-yyyy HH:MM+HH:MM` (offset included). Fix the cell and re-run. |
 

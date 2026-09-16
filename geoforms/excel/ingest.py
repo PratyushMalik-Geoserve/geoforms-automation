@@ -36,6 +36,7 @@ class IngestSummary:
     reports_skipped: int = 0        # already sent
     reports_held: int = 0           # tiling failure
     reports_incomplete: int = 0     # a key column (IMO/Form Id/Report Date/Voyage) is empty
+    reports_fuel: int = 0           # a fuel column has no valid fuel type on this form
     reports_unroutable: int = 0     # unknown Form Identifier
     reports_failed: int = 0         # send error
     bunkers_sent: int = 0
@@ -43,6 +44,8 @@ class IngestSummary:
     bunkers_failed: int = 0
     held_details: list[str] = field(default_factory=list)
     incomplete_details: list[str] = field(default_factory=list)
+    fuel_rows: dict = field(default_factory=dict)      # fuel name -> [excel rows affected]
+    fuel_reason: dict = field(default_factory=dict)    # fuel name -> what to fix
     orphan_rows: int = 0            # rows that couldn't even be attributed to a report
     throttled: int = 0              # transient Graph retries (429/5xx) during this run
     emails_sent: int = 0            # actual Graph calls made
@@ -156,6 +159,11 @@ def run_file(path: Path, *, send: bool, settings: Settings | None = None,
                            f"(add config/excel_vessels/<key>.yaml). File: {path.name}")
     summ.vessel = vessel.key
 
+    # Resolve every fuel name in this workbook against THIS vessel's form once.
+    form_html = vessel.form_html.read_text(encoding="utf-8", errors="replace")
+    fuel_res = M.resolve_workbook_fuels(
+        wb.layout, {str(b.fuel_grade).strip() for b in wb.bunkers}, vessel, aliases, form_html)
+
     st = load_state(vessel.key)
     sent = set(st.sent_ids)
     mailer = _make_mailer() if send else None
@@ -224,8 +232,19 @@ def run_file(path: Path, *, send: bool, settings: Settings | None = None,
     prog = _Progress("reports", len(todo))
     for n, (i, report, (form_id, rkey)) in enumerate(todo, 1):
         spec = spec_for(form_id)
-        fo, location = M.build_report_form_object(spec, vessel, report, colmap,
-                                                  aliases, wb.layout)
+        fo, location, bad_fuel = M.build_report_form_object(spec, vessel, report, colmap,
+                                                            aliases, wb.layout, fuel_res)
+        if bad_fuel:
+            summ.reports_fuel += 1
+            for g in sorted(bad_fuel):
+                first = g not in summ.fuel_rows
+                summ.fuel_rows.setdefault(g, []).append(report.main_row_no)
+                summ.fuel_reason[g] = fuel_res[g].describe(vessel.form_html.name)
+                if first:          # alert once per fuel column, not once per report
+                    prog.close()
+                    print(f"    [FUEL  ] {summ.fuel_reason[g]}  -- affected reports NOT SENT",
+                          flush=True)
+            continue
 
         # hold gate: Departure and Noon-In-Port must have events tiling the period
         if rkey == "departure" or (rkey == "noon" and location == "In Port"):
@@ -281,7 +300,18 @@ def run_file(path: Path, *, send: bool, settings: Settings | None = None,
     prog = _Progress("bunkers", len(new_bunkers))
     for n, bunker in enumerate(new_bunkers, 1):
         spec = bunker_spec
-        fo = M.build_bunker_form_object(spec, vessel, bunker, aliases)
+        fo, bres = M.build_bunker_form_object(spec, vessel, bunker, aliases, fuel_res)
+        if not bres.ok:
+            summ.reports_fuel += 1
+            g = f"{bres.source} (bunker sheet)"
+            first = g not in summ.fuel_rows
+            summ.fuel_rows.setdefault(g, []).append(bunker.excel_row)
+            summ.fuel_reason[g] = bres.describe(vessel.form_html.name)
+            if first:
+                prog.close()
+                print(f"    [FUEL  ] {summ.fuel_reason[g]}  -- affected bunkers NOT SENT",
+                      flush=True)
+            continue
         bdt = M.parse_excel_dt(bunker.delivery_dt_raw)
         grade = str(bunker.fuel_grade or "fuel").replace(" ", "")
         stem = f"bunker_{_compact(bdt, bunker.delivery_dt_raw)}_{grade}"
@@ -344,7 +374,8 @@ def _print_summary(s: IngestSummary, dry_run: bool) -> None:
     print(f"    {'-'*62}")
     print(f"    reports  => {verb} {s.reports_sent:<4} | already {s.reports_skipped:<4} "
           f"| HELD {s.reports_held:<3} | INCOMPLETE {s.reports_incomplete:<3} "
-          f"| unroutable {s.reports_unroutable:<3} | failed {s.reports_failed}")
+          f"| FUEL {s.reports_fuel:<3} | unroutable {s.reports_unroutable:<3} "
+          f"| failed {s.reports_failed}")
     print(f"    bunkers  => {verb} {s.bunkers_sent:<4} | already {s.bunkers_skipped:<4} "
           f"| failed {s.bunkers_failed}")
     if s.emails_sent:
@@ -370,6 +401,21 @@ def _print_summary(s: IngestSummary, dry_run: bool) -> None:
         if s.orphan_rows:
             print(f"      ({s.orphan_rows} of these carry no IMO/Report Date/Time at all, "
                   f"so they belong to no report.)")
+    if s.fuel_rows:
+        print(f"    FUEL MISMATCH — {s.reports_fuel} record(s) NOT SENT, "
+              f"{len(s.fuel_rows)} fuel column(s) affected:")
+        for name, rows in s.fuel_rows.items():
+            shown = ", ".join(str(r) for r in rows[:8]) + (" ..." if len(rows) > 8 else "")
+            print(f"        - {s.fuel_reason[name]}")
+            print(f"          affects {len(rows)} record(s); Excel rows: {shown}")
+        print( "      TO FIX, either:")
+        print( "        (a) correct the fuel column name in the Excel so it maps to a type the")
+        print( "            form offers, or")
+        print( "        (b) add that vessel's actual form fuel type to the matching group's")
+        print( "            form_types in mappings/excel/fuel_aliases.yaml, or")
+        print( "        (c) if this fuel really is a manual-entry biofuel, remove its name from")
+        print( "            the alias table so it passes through verbatim.")
+        print( "      Re-run the dry run until FUEL is 0 before sending.")
     if s.held_details:
         print("    HELD (events don't tile — fix & re-ingest):")
         for d in s.held_details:

@@ -76,14 +76,14 @@ def _cargo_op_complete(report_row: dict, timeline: list[dict]) -> tuple[bool, st
     last_arrival = None
     for r in timeline:
         t = _dt(r)
-        if t is not None and t <= rt and r.get("EventType") == "Arrival":
+        if t is not None and t <= rt and C.source_type(r) == "Arrival":
             if last_arrival is None or t > last_arrival:
                 last_arrival = t
     if last_arrival is None:
         return (True, "")                     # not on a berth call
     for r in timeline:
         t = _dt(r)
-        if t is not None and t > last_arrival and r.get("EventType") == "Departure":
+        if t is not None and t > last_arrival and C.source_type(r) == "Departure":
             return (True, "")                 # the call closed -> cargo op reported
     return (False,
             f"cargo op for the berth call since {last_arrival:%Y-%m-%d %H:%M} is not "

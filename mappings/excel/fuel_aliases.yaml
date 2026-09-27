@@ -32,3 +32,7 @@
 # --- VLSFO, low viscosity band ---------------------------------------------
 - source:     ["LS LFO", "LSLFO", "VLSFO<=20cst", "VLSFO <= 20cst", "VLSFO (<=20 CST)", RMD80, RME180]
   form_types: ["VLSFO (<=20 CST)"]
+
+# --- LNG ---------------------------------------------
+- source:     ["LNG Otto DFSS"]
+  form_types: ["LNG"]

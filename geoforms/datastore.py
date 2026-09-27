@@ -67,9 +67,12 @@ class Datastore:
     def rows(self, table: str) -> list[dict]:
         if table not in self._rows_cache:
             df = self.table(table)
-            self._rows_cache[table] = [
-                {k: _clean(v) for k, v in rec.items()} for rec in df.to_dict("records")
-            ]
+            rows = [{k: _clean(v) for k, v in rec.items()} for rec in df.to_dict("records")]
+            if self._frames.get("logabstractentries") is df:
+                # fill days whose noon was replaced by a 12:00 event (any alias)
+                from .classification import promote_missing_noons
+                promote_missing_noons(rows)
+            self._rows_cache[table] = rows
         return self._rows_cache[table]
 
     def ref_row(self, table: str, ship_id: int | None = None) -> dict:

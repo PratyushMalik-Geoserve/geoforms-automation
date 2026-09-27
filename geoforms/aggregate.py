@@ -273,10 +273,10 @@ def collect_changeovers(store, fuel_spec: list[dict], labels: dict) -> list[Chan
     out: list[Changeover] = []
     i = 0
     while i < len(rows):
-        if rows[i].get("EventType") == "BeginFuelChangeOver":
+        if C.source_type(rows[i]) == "BeginFuelChangeOver":
             begin = rows[i]
             end = next((rows[j] for j in range(i + 1, len(rows))
-                        if rows[j].get("EventType") == "EndFuelChangeOver"), None)
+                        if C.source_type(rows[j]) == "EndFuelChangeOver"), None)
             if end is not None:
                 b, e = _utc_dt(begin), _utc_dt(end)
                 if b and e and e > b:
@@ -451,14 +451,14 @@ def _maneuver_label(a: datetime, b: datetime, event_at: dict) -> tuple[str | Non
     decide (in-port reports fall back to Idle In Port; at-sea reports emit nothing)."""
     end_ev = event_at.get(b)
     if end_ev is not None:
-        et = end_ev.get("EventType")
+        et = C.source_type(end_ev)
         if et == "Arrival":
             return "Shifting to Berth", end_ev
         if et == "StoppageArrival":
             return "Shifting to Anchorage", end_ev
     start_ev = event_at.get(a)
     if start_ev is not None:
-        et = start_ev.get("EventType")
+        et = C.source_type(start_ev)
         if et == "Departure":
             return "Shifting from Last Berth to Sea", start_ev
         if et in ("Arrival", "StoppageDeparture"):     # sitting in port after arriving
@@ -522,8 +522,13 @@ def aggregate_report(report_row: dict, all_rows: list[dict],
     in_port_report = C.location_for(report_row.get("EventType", "")) == "In Port"
     if cov_start is not None and cov_end is not None and cov_end > cov_start:
         event_at: dict[datetime, dict] = {}
+        # A noon promoted from a 12:00 event (C.promote_missing_noons) is still that
+        # event: it bounds the segment after it too (e.g. a 12:00 berth Departure
+        # starts the next report's "Shifting from Last Berth to Sea").
+        if prev_report is not None and C.is_event(C.source_type(prev_report)):
+            event_at[cov_start] = prev_report
         for r in window:
-            if C.is_event(r.get("EventType", "")):
+            if C.is_event(C.source_type(r)):
                 t = _local_dt(r)
                 if t is not None and cov_start <= t <= cov_end:
                     event_at[t] = r

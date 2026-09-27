@@ -235,6 +235,18 @@ is an **event** folded into a report's event table, and `Bunkering` is ignored
 (the Bunker report comes from the `fuels` table) — none email on their own
 (`classification.py`).
 
+**Missing-noon rule.** There must be a noon at 12:00 local every day. If a day
+has **no noon** and the crew logged an **event at exactly 12:00** instead (e.g. a
+berth `Departure` or a `StoppageArrival`), that event is promoted to the day's
+noon (`StoppageArrival` → NoonStoppage; other port movements → NoonPort; anything
+else takes At Sea / In Port from the last noon or passage report). It still acts
+as the event on both sides: the noon's window ends with it, and the next report
+starts from it (e.g. a 12:00 `Departure` still opens "Shifting from Last Berth to
+Sea"). Not promoted: days that already have a noon, days whose 12:00 entry is a
+`BeginOfSeaPassage`/`EndOfSeaPassage` (that report stands in for the noon), and
+ignored types. A day with nothing at 12:00 cannot be filled. The original type is
+kept in the row as `OriginalEventType` (`promote_missing_noons`).
+
 **Step 3 — For each new report (in `ReportingTime` order):**
 1. Coverage window = `(previous report, this report]`. The previous report comes
    from the fetched data, or from the `last_report` snapshot in state if it's

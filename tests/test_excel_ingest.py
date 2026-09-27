@@ -200,10 +200,53 @@ def test_fuel_row_report_vs_nested_keys():
 # --------------------------------------------------------------------------- #
 # Routing + keys
 # --------------------------------------------------------------------------- #
-def test_form_routing():
-    assert M.FORM_ROUTING["departure"] == ("DepartureNoticeForm", "departure")
-    assert M.FORM_ROUTING["noon in port"][1] == "noon"
-    assert M.FORM_ROUTING["noon at sea"][0] == "NoonReportForm"
+def test_form_routing_is_per_vessel():
+    from geoforms.excel.config import ExcelVesselConfig
+    boyne = ExcelVesselConfig.from_file(BOYNE_CFG)
+    assert M.route_report("Departure", boyne) == ("DepartureNoticeForm", "departure")
+    assert M.route_report("noon in port", boyne) == ("NoonReportForm", "noon")
+    assert M.route_report("Noon At Sea", boyne) == ("NoonReportForm", "noon")
+    assert M.route_report("Pump Log", boyne) is None
+
+    al_sene = ExcelVesselConfig.from_file(REPO / "config" / "excel_vessels" / "al_sene.yaml")
+    assert M.route_report("Noon At Sea", al_sene) == ("NoonReportPerformanceReportingLNGForm",
+                                                      "noon")
+    assert M.route_report("Arrival", al_sene)[0] == "ArrivalNoticePerformanceReportingLNGForm"
+    assert al_sene.bunker_form_type == "BunkeringFormForm"
+
+
+def test_report_kind_inferred_for_yaml_only_identifier():
+    assert M.report_kind("Noon Report", "NoonReportPerformanceReportingLNGForm") == "noon"
+    assert M.report_kind("Departure", "Whatever") == "departure"
+
+
+def test_default_form_types_when_yaml_has_none(tmp_path):
+    from geoforms.excel.config import DEFAULT_FORM_TYPES, ExcelVesselConfig
+    p = tmp_path / "v.yaml"
+    p.write_text('key: v\nimo: "1"\nform_html: "x.html"\n', encoding="utf-8")
+    v = ExcelVesselConfig.from_file(p)
+    assert v.form_type_for("NOON AT SEA") == DEFAULT_FORM_TYPES["Noon At Sea"]
+    assert v.bunker_form_type is None
+
+
+def test_every_vessel_form_types_exist_in_its_html():
+    """Each vessel YAML's mapping must name form ids its own HTML carries."""
+    from geoforms.excel.config import list_excel_vessels
+    from geoforms.excel.ingest import _check_form_types
+    for v in list_excel_vessels():
+        if not v.form_html.exists():
+            continue
+        _check_form_types(v, v.form_html.read_text(encoding="utf-8", errors="replace"))
+
+
+def test_check_form_types_rejects_unknown_form_id():
+    from geoforms.excel.config import ExcelVesselConfig
+    from geoforms.excel.ingest import _check_form_types
+    v = ExcelVesselConfig(key="x", imo="1", vessel_name="", vessel_code="", client_name="",
+                          form_html=Path("x.html"),
+                          form_types={"noon at sea": "NoSuchForm"})
+    with pytest.raises(RuntimeError, match="NoSuchForm"):
+        _check_form_types(v, '<form id="NoonReportForm">')
 
 
 def test_dedup_keys():
@@ -449,3 +492,62 @@ def test_unresolvable_fuel_blocks_only_records_that_use_it():
                  nested=False, resolutions=res, unresolved=used)
     assert empty == set()                 # no data in that block -> not blocked
     assert used == {"VLSFO>20cst"}        # block carries data -> blocked
+
+
+# --------------------------------------------------------------------------- #
+# LNG workbook: columns after the fuel blocks, per-grade fuel-row scalars
+# --------------------------------------------------------------------------- #
+def _raw_template(headers, grades):
+    import pandas as pd
+    grade_row = [grades.get(i) for i in range(len(headers))]
+    return pd.DataFrame([[None] * len(headers), grade_row, headers])
+
+
+def test_columns_after_last_fuel_block_are_scalar_columns():
+    blk = ["Start (MT)", "Remaining (MT)", "Generator (MT)", "Total Consumption (MT)"]
+    headers = (["IMO Number", "Report Date/Time"] + blk + blk
+               + ["Vessel Type", "LNG LCV", "Total Consumption (MT)", "CT1 Pressure (kpa)"])
+    L = R.build_template_layout(_raw_template(headers, {2: "LNG", 6: "MGO"}), COLMAP)
+    assert [b.grade for b in L.fuel_blocks] == ["LNG", "MGO"]
+    assert L.fuel_blocks[1].cols.col("Remaining (MT)") == 7
+    assert L.fuel_blocks[1].cols.col("LNG LCV") is None       # not swallowed by MGO
+    assert L.cols.col("LNG LCV") == 11
+    assert L.cols.col("CT1 Pressure (kpa)") == 13
+    assert L.cols.col("IMO Number") == 0
+
+
+def test_single_fuel_block_still_runs_to_end_of_sheet():
+    headers = ["IMO Number", "Report Date/Time", "Start (MT)", "Remaining (MT)", "Others (MT)"]
+    L = R.build_template_layout(_raw_template(headers, {2: "LSMGO"}), COLMAP)
+    assert L.fuel_blocks[0].cols.col("Others (MT)") == 4
+
+
+def test_fuel_row_scalar_lands_on_matching_grade_only():
+    rows = [{"fuelType": "LNG"}, {"fuelType": "LSMGO"}]
+    cols = _ci({"LNG LCV": 5})
+    spec = [{"field": "lcv", "column": "LNG LCV", "fuel_types": ["LNG"], "decimals": 3}]
+    M._apply_fuel_row_scalars(rows, {5: 49.9658}, cols, spec, ["fuelType", "lcv"])
+    assert rows == [{"fuelType": "LNG", "lcv": "49.966"}, {"fuelType": "LSMGO"}]
+    # a form whose fuel table has no lcv column is left alone
+    rows = [{"fuelType": "LNG"}]
+    M._apply_fuel_row_scalars(rows, {5: 49.9658}, cols, spec, ["fuelType"])
+    assert rows == [{"fuelType": "LNG"}]
+
+
+def test_al_sene_constants_are_valid_form_options():
+    from geoforms.excel.config import ExcelVesselConfig
+    from geoforms.excel.ingest import _check_constants
+    v = ExcelVesselConfig.from_file(REPO / "config" / "excel_vessels" / "al_sene.yaml")
+    assert v.constants == {"fueloilequivalent": "0.492",
+                           "modeofoperation": "Boil Off - Gas Mode", "typeofboiloff": "NBOG"}
+    if v.form_html.exists():
+        _check_constants(v, v.form_types.values())
+        v.constants = {"typeofboiloff": "FBOG only"}
+        with pytest.raises(RuntimeError, match="typeofboiloff"):
+            _check_constants(v, v.form_types.values())
+
+
+def test_match_option_ignores_case():
+    opts = ["Boil Off - Gas Mode", "Fuel Oil"]
+    assert M.match_option("Boil Off - Gas mode", opts) == "Boil Off - Gas Mode"
+    assert M.match_option("Gas", opts) is None

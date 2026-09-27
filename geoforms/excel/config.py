@@ -19,6 +19,17 @@ EXCEL_MAPPINGS_DIR = REPO_ROOT / "mappings" / "excel"
 INBOX_DIR = REPO_ROOT / "excel_new"
 INGESTED_DIR = REPO_ROOT / "excel_ingested"
 
+# Excel `Form Identifier` -> HTML form id, used when a vessel YAML has no
+# `form_types` block. These are the standard form build's ids; other builds (e.g.
+# the LNG performance-reporting forms) name them differently, so set
+# `form_types` in the vessel YAML to match its own form HTML.
+DEFAULT_FORM_TYPES = {
+    "Noon At Sea": "NoonReportForm",
+    "Noon In Port": "NoonReportForm",
+    "Arrival": "ArrivalNoticeForm",
+    "Departure": "DepartureNoticeForm",
+}
+
 
 def _read_yaml(path: Path) -> Any:
     if not path.exists():
@@ -36,7 +47,16 @@ class ExcelVesselConfig:
     client_name: str
     form_html: Path
     fuel_types: list[str] = field(default_factory=list)
+    # Excel Form Identifier (lower-cased) -> form id in this vessel's HTML.
+    form_types: dict[str, str] = field(default_factory=dict)
+    # Bunker form id in this vessel's HTML; None = auto-detect (see mapping.py).
+    bunker_form_type: str | None = None
+    # Report form field -> fixed value written on every report (when the form has it).
+    constants: dict[str, str] = field(default_factory=dict)
     raw: dict[str, Any] = field(default_factory=dict)
+
+    def form_type_for(self, form_identifier: str) -> str | None:
+        return self.form_types.get(str(form_identifier or "").strip().lower())
 
     @classmethod
     def from_file(cls, path: Path) -> "ExcelVesselConfig":
@@ -49,6 +69,11 @@ class ExcelVesselConfig:
             client_name=d.get("client_name", "Geoserve"),
             form_html=(REPO_ROOT / d["form_html"]).resolve(),
             fuel_types=[str(x) for x in (d.get("fuel_types") or [])],
+            form_types={str(k).strip().lower(): str(v).strip()
+                        for k, v in (d.get("form_types") or DEFAULT_FORM_TYPES).items()},
+            bunker_form_type=(str(d["bunker_form_type"]).strip()
+                              if d.get("bunker_form_type") else None),
+            constants={str(k): str(v) for k, v in (d.get("constants") or {}).items()},
             raw=d,
         )
 

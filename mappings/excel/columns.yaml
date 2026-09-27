@@ -100,6 +100,23 @@ scalars:
   firstname: "Officer First Name"
   lastname: "Officer Last Name"
 
+  # --- LNG-carrier columns (LNG performance-reporting forms, e.g. Al Sene) ---
+  # They sit AFTER the fuel blocks in the LNG workbook. Other forms don't have
+  # these fields, so they are simply not written there.
+  # ESTIMATED LNG ONBOARD
+  lngvolumeremainingonboard: "LNG Volume Remaining Onboard (m3)"
+  boiloffgasconsumed: "Daily Boil Off Gas Generated (m3)"   # form label is identical
+  # CARGO TANK CONDITION. The form computes the Average Liquid/Vapour
+  # Temperature and Average Pressure itself (read-only formulas over CT1-CT4).
+  ctoneliquidtemperature: "CT1 Liquid Temperature (deg. C)"
+  ctonepressure: "CT1 Pressure (kpa)"
+  cttwoliquidtemperature: "CT2 Liquid Temperature (deg. C)"
+  cttwopressure: "CT2 Pressure (kpa)"
+  ctthreeliquidtemperature: "CT3 Liquid Temperature (deg. C)"
+  ctthreepressure: "CT3 Pressure (kpa)"
+  ctfourliquidtemperature: "CT4 Liquid Temperature (deg. C)"
+  ctfourpressure: "CT4 Pressure (kpa)"
+
 # Unit conversions applied to a scalar's numeric value before it is written
 # (form_field -> multiplier). Result rounded to 1 decimal.
 scalar_scale:
@@ -151,6 +168,15 @@ fuel_block:
     tankcleaning: "Tank Cleaning (MT)"
     others: "Others (MT)"
 
+# Single columns whose value belongs on ONE fuel grade's row of the report-level
+# fuel table (atsea/inportbunkerrobdetails), matched by the row's resolved form
+# fuelType. Skipped when the form's fuel table has no such column.
+fuel_row_scalars:
+  - field: lcv                    # "LCV" column of the fuel table (precision 3)
+    column: "LNG LCV"
+    fuel_types: [LNG]
+    decimals: 3
+
 # Bunker reports sheet. Each column is named by its most specific header cell
 # ('Ship' / 'BDN' sit under a shared 'Qty Received (MT)' heading).
 bunker:
@@ -170,3 +196,13 @@ bunker:
 #   Operation                                 -> no form field
 #   ME Counter                                -> no matching field in the BOYNE form
 #   Average Speed                             -> the form auto-calculates it
+#   Fuel block Main / Boiler Engine Cons. / Aux Engine Cons. / Total Consumption
+#                                             -> derived from the "used for" columns
+# LNG workbook columns with no form field (see EXCEL_INGESTION_README.md §5.2.1):
+#   Vessel Type, Call Sign                    -> vessel master data, not on the form
+#   ETA (UTC)                                 -> the upcoming-port ETA comes from 'ETA'
+#   24 Hr Boil Off (MT), Boil Off - FO Equivalent (MT), Total Consumption (m3),
+#   Total Consumption (MT), Total Consumption - FO Equivalent (MT),
+#   Total Boil Off (m3)                       -> no form field (consumption is per fuel row)
+#   Cargo Loaded/Discharged (m3)              -> no matching field (Departure's
+#                                                'Total Cargo Volume' is cargo ON BOARD)

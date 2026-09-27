@@ -41,7 +41,7 @@ For **one vessel per Excel file**:
 ```
 excel_new/                       drop .xlsx files here (one vessel per file)
 excel_ingested/                  files are moved here after a successful --send
-config/excel_vessels/<key>.yaml  per-vessel config (IMO, form, client, fuels)
+config/excel_vessels/<key>.yaml  per-vessel config (IMO, form, client, fuels, form types)
 mappings/excel/columns.yaml      template column -> form field map (shared)
 mappings/excel/fuel_aliases.yaml global fuel-name -> form fuel-type groups
 output/<key>/{eml,code,json}/    per-report artifacts (reused; NO source CSV)
@@ -67,10 +67,34 @@ form_html: "forms/GeoPerform-BOYNE.html"
 # The form fuelType options this vessel actually uses. Used to resolve a bunker
 # grade to a concrete form option (see fuel mapping below). Boyne burns one fuel.
 fuel_types: [LSMGO]
+
+# Excel `Form Identifier` -> form id in THIS vessel's form HTML (see §5.1).
+form_types:
+  Noon At Sea:  NoonReportForm
+  Noon In Port: NoonReportForm
+  Arrival:      ArrivalNoticeForm
+  Departure:    DepartureNoticeForm
+
+# Bunker-sheet rows fill this form id.
+bunker_form_type: BunkerReportForm
 ```
 
+Optional **`constants`** (form field → value) are written on every report whose
+form has that field; Al Sene uses it for the LNG fields the sheet doesn't carry:
+
+```yaml
+constants:
+  fueloilequivalent: "0.492"                # Fuel Oil Equivalent Factor
+  modeofoperation: "Boil Off - Gas Mode"    # Mode Of Operation
+  typeofboiloff: "NBOG"                     # Type of Boil Off
+```
+
+A select value must be one of the field's form options (case-insensitive). Each
+run checks this first and stops with the valid options listed if one isn't.
+
 **Adding another vessel later:** drop its form HTML under `forms/`, copy this
-file, change the five values, done. Different client → set `client_name` (only
+file, change the values (including `form_types` / `bunker_form_type`, set to the
+`<form id="...">`s in its own HTML), done. Different client → set `client_name` (only
 `abb` routes to the ABB recipient; everything else → `forms@geoserves.com`).
 
 ---
@@ -140,12 +164,28 @@ Every Departure and in-port Noon is expected to be fully tiled by its events —
 see §5.4.
 
 ### 5.1 Report routing (`Form Identifier` column → form)
-| Form Identifier in Excel      | Form               | Fuel/event tables used |
-|-------------------------------|--------------------|------------------------|
-| `Noon At Sea`                 | `NoonReportForm`   | `atsea*` (location At Sea) |
-| `Noon In Port`                | `NoonReportForm`   | `inport*` (location In Port) |
-| `Arrival`                     | `ArrivalNoticeForm`| `atsea*` |
-| `Departure`                   | `DepartureNoticeForm` | `inport*` |
+Which HTML form a `Form Identifier` fills is **per vessel**, set by `form_types`
+in its YAML (§3), because form builds name their forms differently:
+
+| Form Identifier in Excel | Standard form build     | LNG build (e.g. Al Sene)                     | Fuel/event tables used |
+|--------------------------|-------------------------|----------------------------------------------|------------------------|
+| `Noon At Sea`            | `NoonReportForm`        | `NoonReportPerformanceReportingLNGForm`      | `atsea*` (location At Sea) |
+| `Noon In Port`           | `NoonReportForm`        | `NoonReportPerformanceReportingLNGForm`      | `inport*` (location In Port) |
+| `Arrival`                | `ArrivalNoticeForm`     | `ArrivalNoticePerformanceReportingLNGForm`   | `atsea*` |
+| `Departure`              | `DepartureNoticeForm`   | `DepartureNoticePerformanceReportingLNGForm` | `inport*` |
+| *(Bunker sheet rows)*    | `BunkerReportForm` or `BunkeringFormForm` | `BunkeringFormForm`  | — (`bunker_form_type`) |
+
+- Identifiers match case-insensitively. An identifier not listed in the vessel's
+  `form_types` is skipped as **unroutable**. A vessel whose workbook uses another
+  identifier just needs an extra `form_types` entry; the report kind (which drives
+  the §5.4 hold gate and file names) comes from the four names above, or is
+  inferred from the form id (`Noon…`, `Arrival…`, `Departure…`).
+- At the start of each file, every `form_types` / `bunker_form_type` value is
+  checked against the `<form id>`s in the vessel's HTML. A wrong id stops that
+  file with an error listing the ids the HTML has, so nothing half-built goes out.
+- A YAML with no `form_types` falls back to the standard-build ids above. With
+  no `bunker_form_type`, the first of `BunkerReportForm` / `BunkeringFormForm`
+  found in the HTML is used.
 
 ### 5.2 Scalar column mapping
 The full template-column → form-field map lives in `mappings/excel/columns.yaml`
@@ -159,7 +199,10 @@ matches a `Density (MT/m³)` header). The layout is discovered per file:
 - the header row is found by locating the `Report Date/Time` label;
 - each fuel-grade block is found by locating a `Start (MT)` header, with its
   grade read from the row above and its span running to the next block — so a
-  vessel with more (or differently ordered) fuel grades needs no code change;
+  vessel with more (or differently ordered) fuel grades needs no code change.
+  The **last** block ends at the first header that isn't one of the previous
+  block's column names, so vessel-specific columns placed *after* the fuel
+  blocks (the LNG columns, §5.2.1) are read as ordinary scalar columns;
 - the Bunker sheet's data start is found by the first real date in the
   `Delivery Date` column, each column named by its most specific header cell.
 
@@ -168,6 +211,32 @@ Highlights:
 - **Position** (lat/long DMS strings), drafts, DWT, displacement, weather, oils
   and water ROB, remarks, officer name (`firstname`/`lastname`) → their form
   fields, 1:1.
+
+A field is only written when the target form has it, so one shared map serves
+both the standard and the LNG form builds.
+
+### 5.2.1 LNG-carrier columns (e.g. Al Sene)
+The LNG workbook adds columns after the fuel blocks. They are mapped to the LNG
+performance-reporting forms like this:
+
+| Excel column | Form field | Form section |
+|---|---|---|
+| LNG Volume Remaining Onboard (m3) | `lngvolumeremainingonboard` | Estimated LNG Onboard |
+| Daily Boil Off Gas Generated (m3) | `boiloffgasconsumed` | Estimated LNG Onboard |
+| CT1–CT4 Liquid Temperature (deg. C) | `ctone…ctfourliquidtemperature` | Cargo Tank Condition |
+| CT1–CT4 Pressure (kpa) | `ctone…ctfourpressure` | Cargo Tank Condition |
+| LNG LCV | `lcv` on the **LNG** row of the fuel table | Bunkers ROB |
+
+- The form **computes** Average Liquid Temperature, Average Vapour Temperature
+  and Average Pressure from CT1–CT4, so they are not sent. The sheet has no
+  vapour-temperature columns, so the vapour average stays blank.
+- `LNG LCV` is configured under `fuel_row_scalars` in `columns.yaml`: a single
+  column written onto the fuel row of the listed fuel type(s).
+- **No form field exists for:** Vessel Type, Call Sign, ETA (UTC) (the upcoming
+  port ETA comes from `ETA`), 24 Hr Boil Off (MT), Boil Off - FO Equivalent (MT),
+  Total Consumption (m3 / MT / FO Equivalent MT), Total Boil Off (m3), and Cargo
+  Loaded/Discharged (m3). Departure's *Total Cargo Volume* is cargo **on board**,
+  not the quantity loaded or discharged, so it is not filled from this column.
 
 ### 5.3 Report-level fuel table (from the main row)
 The main row's fuel block → one row per fuel grade in `atseabunkerrobdetails`

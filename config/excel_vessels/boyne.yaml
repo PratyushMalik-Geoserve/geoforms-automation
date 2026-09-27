@@ -16,3 +16,14 @@ form_html: "forms/excel_ingestion/GeoPerform-BOYNE.html"
 # actually populated in its workbook). Sheet fuel names resolve to the first of
 # these that matches via mappings/excel/fuel_aliases.yaml.
 fuel_types: ["LSMGO"]
+
+# Excel `Form Identifier` -> form id in this vessel's form HTML (<form id="...">).
+# Add an entry here if this vessel's workbook uses another identifier.
+form_types:
+  Noon At Sea:  NoonReportForm
+  Noon In Port: NoonReportForm
+  Arrival:      ArrivalNoticeForm
+  Departure:    DepartureNoticeForm
+
+# Bunker-sheet rows fill this form id.
+bunker_form_type: BunkerReportForm

@@ -13,6 +13,7 @@ Consumption rule (per requirement):
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -23,12 +24,44 @@ from ..formspec import FormSpec
 from .reader import BunkerRow, FuelBlock, ReportGroup, TemplateLayout
 
 # ---- Report routing --------------------------------------------------------
-FORM_ROUTING = {
-    "noon at sea": ("NoonReportForm", "noon"),
-    "noon in port": ("NoonReportForm", "noon"),
-    "arrival": ("ArrivalNoticeForm", "arrival"),
-    "departure": ("DepartureNoticeForm", "departure"),
+# The HTML form id each Excel `Form Identifier` fills is PER VESSEL — form builds
+# name their forms differently (NoonReportForm vs
+# NoonReportPerformanceReportingLNGForm) — so it comes from the vessel YAML's
+# `form_types`. Only the report KIND is fixed here: it drives the hold gate and
+# the artifact file names.
+REPORT_KINDS = {
+    "noon at sea": "noon",
+    "noon in port": "noon",
+    "arrival": "arrival",
+    "departure": "departure",
 }
+
+
+def report_kind(form_identifier: str, form_id: str) -> str:
+    """Kind of a report: from the known identifiers, else inferred from the form id
+    (so a vessel-specific identifier added only in YAML still routes)."""
+    kind = REPORT_KINDS.get(str(form_identifier or "").strip().lower())
+    if kind:
+        return kind
+    low = form_id.lower()
+    for k in ("noon", "arrival", "departure"):
+        if k in low:
+            return k
+    return "report"
+
+
+def route_report(form_identifier: str, vessel) -> tuple[str, str] | None:
+    """(form_id, kind) for a report on this vessel, or None if its YAML has no
+    `form_types` entry for the identifier."""
+    form_id = vessel.form_type_for(form_identifier)
+    if not form_id:
+        return None
+    return form_id, report_kind(form_identifier, form_id)
+
+
+def html_form_ids(form_html: str) -> list[str]:
+    """Every <form id="..."> in a form HTML, in document order."""
+    return list(dict.fromkeys(re.findall(r'<form id="([^"]+)"', form_html)))
 
 _MAIN_USES = ("propulsion", "maneuver")
 _EVENT_POS_FIELDS = ("startlatitude", "startlongitude", "endlatitude", "endlongitude")
@@ -266,6 +299,32 @@ def _fuel_rows(cells: dict[int, Any], layout: TemplateLayout, fb: dict,
     return rows
 
 
+def match_option(value: str, options: list[str]) -> str | None:
+    """The form option equal to `value` ignoring case/surrounding space, else None."""
+    want = str(value).strip().lower()
+    return next((o for o in options if o.strip().lower() == want), None)
+
+
+def _apply_fuel_row_scalars(rows: list[dict], cells: dict[int, Any], cols,
+                            specs: list[dict], table_columns: list[str]) -> None:
+    """Write single-column values that belong to ONE fuel grade's row (e.g. the
+    LNG LCV) onto the report-level rows whose fuelType is listed for it. Skipped
+    when this form's fuel table has no such column."""
+    for s in specs:
+        fld = s.get("field")
+        if fld not in table_columns:
+            continue
+        n = _num(cols.value(cells, s.get("column")))
+        if n is None:
+            continue
+        dec = s.get("decimals")
+        val = f"{n:.{int(dec)}f}" if dec is not None else _scalar_str(n)
+        want = {str(t) for t in (s.get("fuel_types") or [])}
+        for row in rows:
+            if row.get("fuelType") in want:
+                row[fld] = val
+
+
 def resolve_workbook_fuels(layout: TemplateLayout, bunker_grades, vessel,
                            aliases: list[dict], form_html: str) -> dict[str, FuelResolution]:
     """Resolve every distinct fuel name in a workbook once, up front."""
@@ -362,6 +421,13 @@ def build_report_form_object(spec: FormSpec, vessel, report: ReportGroup, colmap
             val = snap_to_option(val, fspec.options)
         fo[fld] = val
 
+    # per-vessel constants (vessel YAML `constants`), e.g. LNG mode of operation
+    for fld, val in (getattr(vessel, "constants", None) or {}).items():
+        fspec = spec.fields.get(fld)
+        if fspec is None:
+            continue
+        fo[fld] = match_option(val, fspec.options) if fspec.is_select else val
+
     # datetime scalars
     for fld, label in (colmap.get("datetimes") or {}).items():
         if fld not in spec.fields:
@@ -390,6 +456,8 @@ def build_report_form_object(spec: FormSpec, vessel, report: ReportGroup, colmap
     if bunker_tbl:
         rows = _fuel_rows(main, layout, fb, vessel.fuel_types, aliases, nested=False,
                           resolutions=resolutions, unresolved=unresolved)
+        _apply_fuel_row_scalars(rows, main, cols, colmap.get("fuel_row_scalars") or [],
+                                spec.fields[bunker_tbl].table_columns)
         if rows:
             fo[bunker_tbl] = rows
 

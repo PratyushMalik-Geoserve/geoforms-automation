@@ -144,6 +144,37 @@ class _Progress:
             self.open = False
 
 
+def _check_form_types(vessel: ExcelVesselConfig, form_html: str) -> None:
+    """Fail fast if the vessel YAML's form_types / bunker_form_type name a form id
+    its HTML does not carry, rather than failing every report one by one."""
+    have = M.html_form_ids(form_html)
+    want = dict(vessel.form_types)
+    if vessel.bunker_form_type:
+        want["(bunker_form_type)"] = vessel.bunker_form_type
+    bad = {ident: fid for ident, fid in want.items() if fid not in have}
+    if bad:
+        raise RuntimeError(
+            f"config/excel_vessels/{vessel.key}.yaml maps to form id(s) not in "
+            f"{vessel.form_html.name}: "
+            + ", ".join(f"{i!r} -> {f!r}" for i, f in bad.items())
+            + f". Form ids in that HTML: {have}")
+
+
+def _check_constants(vessel: ExcelVesselConfig, form_ids) -> None:
+    """Fail fast if a select-field constant in the vessel YAML is not one of that
+    field's options on a form that carries it (it would render blank)."""
+    bad = []
+    for fid in dict.fromkeys(form_ids):
+        spec = load_formspec(str(vessel.form_html), fid)
+        for fld, val in vessel.constants.items():
+            fs = spec.fields.get(fld)
+            if fs is not None and fs.is_select and M.match_option(val, fs.options) is None:
+                bad.append(f"{fld}={val!r} on {fid} (options: {fs.options})")
+    if bad:
+        raise RuntimeError(f"config/excel_vessels/{vessel.key}.yaml constants are not "
+                           f"form options: " + "; ".join(bad))
+
+
 def run_file(path: Path, *, send: bool, settings: Settings | None = None,
              verbose: bool = False) -> IngestSummary:
     settings = settings or load_settings()
@@ -161,6 +192,8 @@ def run_file(path: Path, *, send: bool, settings: Settings | None = None,
 
     # Resolve every fuel name in this workbook against THIS vessel's form once.
     form_html = vessel.form_html.read_text(encoding="utf-8", errors="replace")
+    _check_form_types(vessel, form_html)
+    _check_constants(vessel, vessel.form_types.values())
     fuel_res = M.resolve_workbook_fuels(
         wb.layout, {str(b.fuel_grade).strip() for b in wb.bunkers}, vessel, aliases, form_html)
 
@@ -204,11 +237,12 @@ def run_file(path: Path, *, send: bool, settings: Settings | None = None,
                 summ.incomplete_details.append(detail)
                 print(f"    [INCOMPLETE] {detail}", flush=True)
             continue
-        route = M.FORM_ROUTING.get(report.form_identifier.lower())
+        route = M.route_report(report.form_identifier, vessel)
         if route is None:
             summ.reports_unroutable += 1
             print(f"    [SKIP  ] Excel row {report.main_row_no}: unknown Form Identifier "
-                  f"{report.form_identifier!r}", flush=True)
+                  f"{report.form_identifier!r} (not in form_types of "
+                  f"config/excel_vessels/{vessel.key}.yaml)", flush=True)
             continue
         todo.append((i, report, route))
     new_bunkers = [b for b in wb.bunkers if b.key not in sent]
@@ -284,9 +318,10 @@ def run_file(path: Path, *, send: bool, settings: Settings | None = None,
                         failed=summ.reports_failed)
     prog.close()
 
-    # The bunker form id differs between form builds; resolve it once per vessel.
+    # The bunker form id differs between form builds: the vessel YAML's
+    # bunker_form_type if set, else the first known build this form carries.
     bunker_spec = None
-    for _fid in M.BUNKER_FORM_IDS:
+    for _fid in ([vessel.bunker_form_type] if vessel.bunker_form_type else M.BUNKER_FORM_IDS):
         try:
             bunker_spec = spec_for(_fid)
             break

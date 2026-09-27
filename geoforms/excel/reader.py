@@ -226,15 +226,29 @@ def build_template_layout(raw, colmap: dict) -> TemplateLayout:
              if l is not None and _norm(l) == _norm(robstart_label)]
     first_base = bases[0] if bases else raw.shape[1]
 
+    # Each block runs to the next block. The LAST block has no next one: it ends
+    # at the first header that is not one of the previous block's labels, so
+    # vessel-specific columns placed after the fuel blocks (e.g. the LNG boil-off /
+    # cargo-tank columns) resolve as ordinary scalar columns. With a single block
+    # there is no shape to compare against, so it runs to the end of the sheet.
+    ends = bases[1:] + [raw.shape[1]]
+    tail_start = raw.shape[1]
+    if len(bases) >= 2:
+        shape = {_norm(l) for l in labels[bases[-2]:bases[-1]] if l is not None}
+        c = bases[-1] + 1
+        while c < raw.shape[1] and (labels[c] is None or _norm(labels[c]) in shape):
+            c += 1
+        ends[-1] = tail_start = c
+
     cols = ColumnIndex()
-    for c in range(first_base):
+    for c in list(range(first_base)) + list(range(tail_start, raw.shape[1])):
         if labels[c] is not None:
             cols.add(labels[c], c)
 
     grade_labels = _labels_of_row(raw, header_row - 1) if header_row > 0 else []
     blocks: list[FuelBlock] = []
     for n, base in enumerate(bases):
-        end = bases[n + 1] if n + 1 < len(bases) else raw.shape[1]
+        end = ends[n]
         grade = grade_labels[base] if base < len(grade_labels) else None
         if grade is None:
             continue                     # unlabelled/spare block -> ignored

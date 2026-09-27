@@ -1,0 +1,36 @@
+# ============================================================================
+#  Excel-ingestion vessel: AL SENE
+#  Generated from data/Besiktas Fleet.xlsx. The `imo` is matched to the IMO
+#  column in an incoming workbook to route the file to this config.
+# ============================================================================
+
+key: al_sene
+imo: "9986099"
+vessel_name: Al Sene
+vessel_code: ALSE
+client_name: Geoserve
+
+form_html: "forms/excel_ingestion/GeoPerform-AL SENE.html"
+
+# Form fuelType options this vessel uses (fleet FuelType-GeoServe + grades
+# actually populated in its workbook). Sheet fuel names resolve to the first of
+# these that matches via mappings/excel/fuel_aliases.yaml.
+fuel_types: ["VLSFO (>20 CST)", "LSMGO", "LNG"]
+
+# Excel `Form Identifier` -> form id in this vessel's form HTML (<form id="...">).
+# Add an entry here if this vessel's workbook uses another identifier.
+form_types:
+  Noon At Sea:  NoonReportPerformanceReportingLNGForm
+  Noon In Port: NoonReportPerformanceReportingLNGForm
+  Arrival:      ArrivalNoticePerformanceReportingLNGForm
+  Departure:    DepartureNoticePerformanceReportingLNGForm
+
+# Bunker-sheet rows fill this form id.
+bunker_form_type: BunkeringFormForm
+
+# Fixed values written on every report (form field -> value); ignored by a form
+# that lacks the field. Select values must be one of the field's form options.
+constants:
+  fueloilequivalent: "0.492"                # ESTIMATED LNG ONBOARD - Fuel Oil Equivalent Factor
+  modeofoperation: "Boil Off - Gas Mode"    # MODE OF OPERATION
+  typeofboiloff: "NBOG"                     # Type of Boil Off

@@ -18,10 +18,19 @@ path is untouched by this one).
    client_name: Geoserve
    form_html: "forms/GeoPerform-BOYNE.html"
    fuel_types: [LSMGO]
+   form_types:
+     Noon At Sea:  NoonReportForm
+     Noon In Port: NoonReportForm
+     Arrival:      ArrivalNoticeForm
+     Departure:    DepartureNoticeForm
+   bunker_form_type: BunkerReportForm
    ```
    - `imo` **must** match the IMO column in that vessel's workbooks — it is how a
      file is routed to this config.
    - `fuel_types` = the form fuelType options the vessel actually uses.
+   - `form_types` = each Excel `Form Identifier` -> the `<form id="...">` it fills
+     in **this vessel's** HTML; `bunker_form_type` = the bunker form's id. List
+     the ids with `Select-String -Path "<form html>" -Pattern '<form id="[^"]*"' -AllMatches | % { $_.Matches.Value } | Sort-Object -Unique`.
 3. **Check the fuel alias table** `mappings/excel/fuel_aliases.yaml` covers the
    fuel names that appear in the vessel's Bunker sheet. Add a group if not:
    ```yaml
@@ -82,7 +91,7 @@ line per item with `--verbose`); then a summary with these categories:
 | `HELD` | a Departure / Noon-In-Port whose events don't tile the period — not sent |
 | `INCOMPLETE` | a row is missing a mandatory key column — not sent; each offending Excel row is listed |
 | `FUEL` | a fuel column maps to no fuel type this vessel's form offers — not sent; the column, form and affected Excel rows are listed |
-| `unroutable` | the Form Identifier isn't one of Noon At Sea / Noon In Port / Arrival / Departure |
+| `unroutable` | the Form Identifier isn't a key of the vessel's `form_types` |
 | `failed` | a send error (retried by the mailer first) |
 
 A grand total closes a `--all` run.
@@ -110,6 +119,8 @@ either schedule it a few times a day, or add a folder-watch trigger on
 | Symptom | Cause / fix |
 |---|---|
 | `No vessel config matches IMO <n>` | Add/adjust `config/excel_vessels/<key>.yaml` with that `imo`. |
+| `<key>.yaml maps to form id(s) not in <form>.html` | A `form_types` / `bunker_form_type` value isn't a `<form id>` in that vessel's HTML (the error lists the ones it has). Fix the YAML; nothing was built for that file. |
+| `[SKIP  ] Excel row N: unknown Form Identifier 'X'` | Add `X: <form id>` under `form_types` in the vessel YAML. |
 | A fuel grade comes out blank on the form | The Bunker/template grade isn't in `fuel_aliases.yaml`, or none of its candidates is in the vessel's `fuel_types`. Add the mapping. |
 | All rows show as "already sent" | Their keys are in `state/<key>.json`. Expected on a re-run; clear specific keys to resend. |
 | `Graph sendMail failed [4xx/5xx]` | Same as the API path — the send is retried with backoff; the key is only recorded after a real success, so no duplicate send. |

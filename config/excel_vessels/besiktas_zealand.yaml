@@ -23,3 +23,14 @@ form_html: "forms/excel_ingestion/GeoPerform-BESIKTAS ZEALAND.html"
 # form expects. Nothing needs updating when a new biofuel is bunkered: the new
 # column name in the workbook carries straight through.
 fuel_types: ["LSMGO", "VLSFO (>20 CST)"]
+
+# Excel `Form Identifier` -> form id in this vessel's form HTML (<form id="...">).
+# Add an entry here if this vessel's workbook uses another identifier.
+form_types:
+  Noon At Sea:  NoonReportForm
+  Noon In Port: NoonReportForm
+  Arrival:      ArrivalNoticeForm
+  Departure:    DepartureNoticeForm
+
+# Bunker-sheet rows fill this form id.
+bunker_form_type: BunkerReportForm

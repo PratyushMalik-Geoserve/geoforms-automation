@@ -1,0 +1,37 @@
+# ============================================================================
+#  Excel-ingestion vessel: SHAFALLAH  (LNG carrier, LNG performance-reporting forms)
+#  The `imo` is matched to the IMO column in an incoming workbook to route the
+#  file to this config.
+# ============================================================================
+
+key: shafallah
+imo: "9986116"
+vessel_name: Shafallah
+vessel_code: SHAF
+client_name: Geoserve
+
+form_html: "forms/excel_ingestion/GeoPerform-SHAFALLAH.html"
+
+# Form fuelType options this vessel uses (the grades populated in its workbook:
+# LNG + LSMGO). Sheet fuel names resolve to the first of these that matches via
+# mappings/excel/fuel_aliases.yaml.
+fuel_types: ["LNG", "LSMGO"]
+
+# Excel `Form Identifier` -> form id in this vessel's form HTML (<form id="...">).
+# Add an entry here if this vessel's workbook uses another identifier.
+form_types:
+  Noon At Sea:  NoonReportPerformanceReportingLNGForm
+  Noon In Port: NoonReportPerformanceReportingLNGForm
+  Arrival:      ArrivalNoticePerformanceReportingLNGForm
+  Departure:    DepartureNoticePerformanceReportingLNGForm
+
+# Bunker-sheet rows fill this form id.
+bunker_form_type: BunkeringFormForm
+
+# Fixed values written on every report (form field -> value); ignored by a form
+# that lacks the field. Select values must be one of the field's form options.
+# Same LNG settings as Al Sene.
+constants:
+  fueloilequivalent: "0.492"                # ESTIMATED LNG ONBOARD - Fuel Oil Equivalent Factor
+  modeofoperation: "Boil Off - Gas Mode"    # MODE OF OPERATION
+  typeofboiloff: "NBOG"                     # Type of Boil Off

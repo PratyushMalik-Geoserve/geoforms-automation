@@ -554,16 +554,63 @@ object — check the event table), `source\*.csv` (the raw rows used).
 - **`--send` is mandatory to actually email.** No `--send` = safe dry run.
 - **Never re-send an ingested report Id** — seed it into `sent_ids` (6.7 / 6.13).
 - **Clear `RECIPIENT_OVERRIDE`** for production; it overrides forms@geoserves.com.
-- **Ports** resolve from the cached ports table (`state/ports_cache.json`). A code
-  missing from the cache shows the source `PortName` or the raw UNLOCODE — run
-  `poll --fetch-ports` once on a whitelisted host to pull the full table. Note the
-  plain string `"0"` is truthy, so `GEOFORMS_SKIP_PORT_DB` is parsed as a real bool
-  now (`0`/blank = DB allowed).
+- **Ports must be in the ports master** (the cached GeoPerform ports table,
+  `state/ports_cache.json`). A form's port is accepted only when its UNLOCODE is
+  in the master, or the source port name, upper-cased, is EXACTLY a master name
+  (also upper-cased — no other tolerance); the MASTER's name is sent, always in
+  UPPER CASE.
+  Otherwise the form is **HELD** (`port … is not in the ports master`), nothing is
+  sent, and after `hold_days` it turns STUCK and alerts the analyst. Fix: add the
+  port + UNLOCODE to the master, then run with `--fetch-ports` — the held form sends
+  on that run.
+  - `python -m geoforms ports --refresh` re-pulls the WHOLE live `Ports` table
+    (IsDeleted = 0) and REPLACES `state/ports_cache.json` (old file → `.bak`); it
+    fails loudly and leaves the cache untouched if the DB can't be read. The cache
+    keeps every live name, including the ~4,300 ports with no real UNLOCODE (most
+    FPSOs / STS areas). `poll --fetch-ports` does the same refresh up front.
+  - `python -m geoforms ports --missing --history` lists every port in the API
+    vessels' data (current window + archives) that would hold, with the action to
+    take in the master → `output/ports_missing_<date>.csv`. Add `--refresh` to do
+    both in one go. A held **bunker** also pauses the later bunkers (one watermark).
+  Note the plain string `"0"` is truthy, so `GEOFORMS_SKIP_PORT_DB` is parsed as a
+  real bool now (`0`/blank = DB allowed).
+- **Steaming hours / Main Engine Hrs** are filled only on **noon-at-sea and
+  arrival** reports; every other report leaves them blank. Over the report's
+  window: **Steaming Hrs** = total time at sea INCLUDING events and stoppages
+  (`SeaPassageTime` + time stopped/drifting); **Main Engine Hrs** = Steaming Hrs
+  minus the stoppage/drifting time (rows inside `StoppageArrival` →
+  `StoppageDeparture`). (`SteamingTime` was used before — a
+  carried-forward passage total, so in-port reports showed stale hours.)
 - **A 503 from Graph does not mean the mail failed to send** — `sendMail` can
   deliver and still return 503 under throttling. The sender retries transient
   errors, so you rarely see one; if a send ultimately fails, its Id is *not*
   recorded (so it may re-send once next run — acceptable, and far better than
   dropping it).
+
+- **Fetch is fail-closed per vessel.** Every table is requested with the vessel's
+  `ShipId` predicate, re-filtered client-side, and checked to hold only that
+  ShipId before it is saved (atomically). Any schema/download error, or a table
+  with no `ShipId`, stops that vessel with `[FAIL] <vessel>` — nothing is built or
+  sent — and the other vessels continue. The pipeline also refuses a data folder
+  holding another ship's rows. (2026-09-30: a swallowed probe error saved Eagle
+  Passos's `logabstractentries` for all 79 ships and 64 other ships' reports were
+  sent as Passos; the mixed file is kept in `data/eagle_passos/_quarantine/`.)
+- **Multi-vessel runs fetch ONCE.** `poll --vessel all --fetch` (and `fetch
+  --vessel all`) downloads each table once for the whole fleet
+  (`fetch_fleet_data`), splits it by `ShipId` into every `data/<vessel>/`, then
+  processes the vessels — ~3–4 min for all 9 instead of ~2–3 min *per vessel*.
+  It is **all-or-nothing**: files are staged and moved into place only after every
+  table succeeded; if any table fails, no folder changes and **no vessel is
+  processed or sent** (`[FAIL] fleet fetch`). A single-vessel run fetches just
+  that vessel through the same code. (2026-09-30: Eagle Paraiso's eventreports
+  download failed, the old fetch carried on with the 29 Sep file, and 7 forms
+  went out with no weather/generator data and missing cargo-op events.)
+- **Why a one-vessel fetch still takes ~2–3 min:** the provider stores each table
+  as 1–3 unpartitioned whole-fleet files (logabstractentries ≈ 61 MB,
+  eventreports ≈ 241 MB). Delta Sharing predicates only skip whole files, so the
+  server returns the full files for any ShipId and the rows are selected locally.
+  It becomes a true per-vessel download only if the provider partitions or
+  clusters these tables by `ShipId` (no code change needed here).
 
 ### 6.13 Throttling, retries, and rebuilding a lost state file
 **Rate-limit & retries (large backfills).** Microsoft Graph throttles `sendMail`

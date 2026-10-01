@@ -72,13 +72,13 @@ fields:
     precision: 2
     note: "ApparentSlip (fraction) x100 -> %. Verified vs the Excel 'Slip'."
   mainenginehrs:
-    source: SteamingTime
+    source: SeaPassageTime
     transform: seconds_to_hours
-    note: "Steaming time (seconds -> hours). Verified vs the Excel 'Main Engine Hrs'."
+    note: "Steaming hrs minus stoppage/drifting time = window SUM of SeaPassageTime over rows not inside a StoppageArrival->StoppageDeparture (set by the builder). (SteamingTime is a carried-forward passage total.)"
   steaminghours:
-    source: SteamingTime
+    source: SeaPassageTime
     transform: seconds_to_hours
-    note: "seconds -> hours (form defines this as ME hrs minus event hrs)."
+    note: "Total time at sea INCLUDING events and stoppages = window SeaPassageTime + stoppage/drifting time (set by the builder)."
   reportedspeed:
     source: [DistanceOverGround, DurationSinceLastReport]
     transform: speed_from_m_s

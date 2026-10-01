@@ -376,6 +376,8 @@ class ReportAggregate:
     engine_distance_nm: float | None = None
     obs_speed_kn: float | None = None
     duration_h: float | None = None
+    sea_passage_h: float | None = None     # time at sea under way: SeaPassageTime, stoppages excluded
+    stoppage_h: float | None = None        # time stopped / drifting (StoppageArrival -> StoppageDeparture)
     changeovers: list = field(default_factory=list)   # ChangeoverSlice per window overlap
 
 
@@ -620,6 +622,25 @@ def aggregate_report(report_row: dict, all_rows: list[dict],
     og_m = sum((_num(r, "DistanceOverGround") or 0.0) for r in window)
     tw_m = sum((_num(r, "DistanceThroughWater") or 0.0) for r in window)
     dur_s = sum((_num(r, "DurationSinceLastReport") or 0.0) for r in window)
+    # Hours for the window (SteamingTime is a carried-forward passage total, so it
+    # is not used). A row is a STOPPAGE row when it falls after a StoppageArrival
+    # up to and including the StoppageDeparture that ends it (vessel stopped at
+    # anchorage / drifting — main engine stopped; the stoppage may have begun
+    # before this window). Per row:
+    #   * under way  -> its SeaPassageTime (blank in port), summed across events
+    #   * stoppage   -> its DurationSinceLastReport (time stopped)
+    # Main Engine Hrs = under-way time; Steaming Hrs = under-way + stoppage time.
+    stopped, in_stop = False, set()
+    for r in rows[: idx + 1]:
+        st = C.source_type(r)
+        if stopped:
+            in_stop.add(id(r))
+        if st == "StoppageArrival":
+            stopped = True
+        elif st == "StoppageDeparture":
+            stopped = False
+    sea_s = sum((_num(r, "SeaPassageTime") or 0.0) for r in window if id(r) not in in_stop)
+    stop_s = sum((_num(r, "DurationSinceLastReport") or 0.0) for r in window if id(r) in in_stop)
     obs_distance_nm = round(og_m / 1852.0, 2) if og_m else None
     engine_distance_nm = round(tw_m / 1852.0, 2) if tw_m else None
     obs_speed_kn = round((og_m / dur_s) * 3600.0 / 1852.0, 2) if (og_m and dur_s) else None
@@ -634,6 +655,8 @@ def aggregate_report(report_row: dict, all_rows: list[dict],
                            obs_distance_nm=obs_distance_nm, engine_distance_nm=engine_distance_nm,
                            obs_speed_kn=obs_speed_kn,
                            duration_h=round(dur_s / 3600.0, 2) if dur_s else None,
+                           sea_passage_h=round(sea_s / 3600.0, 2),
+                           stoppage_h=round(stop_s / 3600.0, 2),
                            changeovers=co_slices)
 
 

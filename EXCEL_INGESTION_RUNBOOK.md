@@ -91,6 +91,7 @@ line per item with `--verbose`); then a summary with these categories:
 | `HELD` | a Departure / Noon-In-Port whose events don't tile the period — not sent |
 | `INCOMPLETE` | a row is missing a mandatory key column — not sent; each offending Excel row is listed |
 | `FUEL` | a fuel column maps to no fuel type this vessel's form offers — not sent; the column, form and affected Excel rows are listed |
+| `PORT` | a port name is not in the ports master (or the Port is blank on an in-port / arrival / departure report or bunker) — **held**, not sent; each problem and its Excel rows are listed, and the file stays in `excel_new/` |
 | `unroutable` | the Form Identifier isn't a key of the vessel's `form_types` |
 | `failed` | a send error (retried by the mailer first) |
 
@@ -129,6 +130,7 @@ either schedule it a few times a day, or add a folder-watch trigger on
 | Want a line per report | Add `--verbose`; otherwise a live counter updates in place (terminal) or prints every 25 items (redirected log). |
 | A big send looks slow / stalled | Expected: Graph is rate-limited to one email every `GRAPH_SEND_MIN_INTERVAL_S` (default 2.0s), so ~350 emails take ~12 min. The run prints the estimate up front and the counter ticks per email. Raise/lower via `.env`. |
 | `[FUEL  ] fuel column 'X': none of its mapped form types [...] exist in <form>.html` | That fuel column resolves only to types this vessel's form doesn't offer, so those records were **not sent**. Fix by (a) correcting the column name in the Excel, (b) adding the vessel's real form fuel type to that group's `form_types` in `mappings/excel/fuel_aliases.yaml`, or (c) if it's genuinely a manual-entry biofuel, removing its name from the alias table so it passes through verbatim. Re-run the dry run until `FUEL` is 0. |
+| `[PORT ] Port 'X' is not in the ports master` / `Port is blank` | The report **Port** and bunker **Port** are upper-cased and must EXACTLY equal a name in the ports master (the cached GeoPerform `Ports` table) — or be a UNLOCODE in it; the master's UPPER-CASE name is what is sent. Otherwise the record is **held**. (**Upcoming Port** never holds: a match takes the master name, an unmatched value is sent as-is in upper case and listed as `[NOTE ]`, blank is fine.) Fix by adding the port (exact name + UNLOCODE) to the ports master and running `python -m geoforms ports --refresh`, or by correcting the name in the Excel to the master's exact spelling; then re-ingest (the file stayed in `excel_new/`; already-sent records are skipped). |
 | `[INCOMPLETE] Excel row N: missing <column>` | That row is missing one of the four mandatory key columns (IMO Number / Form Identifier / Report Date/Time / Voyage No), so its report was **not sent**. Open the `Vessel Report Template` sheet at the row number shown, fill the column, and re-ingest. |
 | Report Date/Time not parsing | Expected format `dd-mm-yyyy HH:MM+HH:MM` (offset included). Fix the cell and re-run. |
 

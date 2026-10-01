@@ -79,13 +79,35 @@ def cmd_poll(args) -> int:
         print(f"[ports] refreshed {n} ports into the cache" if n else
               "[ports] ports DB unavailable/skipped — using the existing cache", flush=True)
 
+    # Several vessels + --fetch: download each table ONCE for the whole fleet and
+    # split it into every vessel's data folder (fetch_fleet_data), then process the
+    # vessels from those folders. If the fleet fetch fails NOTHING is processed or
+    # sent and every folder is left as it was (sending from stale data is what this
+    # avoids). A single-vessel run keeps its own per-vessel fetch (same code path).
+    per_vessel_fetch = args.fetch
+    if args.fetch and len(vessels) > 1:
+        from .fetch import fetch_fleet_data
+        from .pipeline import poll_fetch_window
+
+        start, end = poll_fetch_window(settings, args.since, args.until)
+        try:
+            fetch_fleet_data([load_vessel(v) for v in vessels], settings, end=end,
+                             start=start, fresh=True, quiet=not verbose)
+        except Exception as e:
+            print(f"\n[FAIL] fleet fetch: {e}\n       No vessel was processed or sent; "
+                  f"data folders are unchanged. Re-run when the API is reachable.", flush=True)
+            if args.debug:
+                raise
+            return 1
+        per_vessel_fetch = False
+
     totals: dict = {}
     failures = 0
     for i, vkey in enumerate(vessels, 1):
         print(f"\n[{i}/{len(vessels)}] {vkey} ...", flush=True)
         try:
             results = run_new_reports(
-                vkey, do_fetch=args.fetch, fresh=args.fresh, dry_run=dry_run,
+                vkey, do_fetch=per_vessel_fetch, fresh=args.fresh, dry_run=dry_run,
                 settings=settings, backfill_hours=args.backfill_hours, limit=args.limit,
                 since=args.since, until=args.until, verbose=verbose, totals=totals,
             )
@@ -128,8 +150,22 @@ def cmd_fetch(args) -> int:
     if args.since:
         sd = _parse_dt(args.since)
         start = sd.date() if sd else None
+    vkeys = _vessels_for(args.vessel)
+    if len(vkeys) > 1:
+        from .fetch import fetch_fleet_data
+        try:
+            out = fetch_fleet_data([load_vessel(v) for v in vkeys], settings, end=end,
+                                   start=start, fresh=args.fresh)
+        except Exception as e:
+            print(f"[fetch] ERROR (no vessel folder changed): {e}")
+            if args.debug:
+                raise
+            return 1
+        for vkey in vkeys:
+            print(f"[fetch] {vkey}: {len(out[vkey])} table(s) -> {settings.path('data_dir')/vkey}")
+        return 0
     rc = 0
-    for vkey in _vessels_for(args.vessel):
+    for vkey in vkeys:
         try:
             written = fetch_vessel_data(load_vessel(vkey), settings, end=end, start=start, fresh=args.fresh)
             print(f"[fetch] {vkey}: {len(written)} table(s) -> {settings.path('data_dir')/vkey}")
@@ -139,6 +175,40 @@ def cmd_fetch(args) -> int:
                 raise
             rc = 1
     return rc
+
+
+def cmd_ports(args) -> int:
+    from .ports import PortsDBError, get_resolver
+
+    if not (args.refresh or args.missing):
+        print("Nothing to do: pass --refresh and/or --missing.")
+        return 1
+    res = get_resolver()
+    if args.refresh:
+        try:
+            n = res.refresh()
+        except PortsDBError as e:
+            print(f"[ports] REFRESH FAILED (cache unchanged): {e}")
+            return 1
+        print(f"[ports] refreshed {res.cache_path}: {n['rows']} live ports, {n['names']} names, "
+              f"{n['codes']} UNLOCODEs ({n['no_code']} ports have no UNLOCODE); "
+              f"previous cache kept as {res.cache_path.name}.bak")
+    if args.missing:
+        from .portcheck import action_for, default_report_path, find_missing, write_report
+
+        settings = load_settings()
+        print(f"[ports] master: {len(res.names)} names, {len(res.by_code)} UNLOCODEs "
+              f"(refreshed {res.meta.get('refreshed') or 'unknown'})")
+        missing = find_missing(_vessels_for(args.vessel), settings.path("data_dir"), history=args.history)
+        path = write_report(missing, default_report_path(settings.path("output_dir")), res)
+        print(f"[ports] {len(missing)} port(s) not in the master "
+              f"({sum(m.in_current_window for m in missing)} block current reports) -> {path}")
+        for m in missing:
+            print(f"  {'NOW' if m.in_current_window else '   '} {m.unlocode or '-':6s} "
+                  f"{(m.name or m.api_name or '(no name in API data)'):38s} "
+                  f"{','.join(sorted(v.replace('eagle_', '') for v in m.vessels)):24s} "
+                  f"{m.reports:3d}x  -> {action_for(m, res)}")
+    return 0
 
 
 def cmd_list(_args) -> int:
@@ -317,6 +387,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     l = sub.add_parser("list", help="list configured vessels")
     l.set_defaults(func=cmd_list)
+
+    pt = sub.add_parser("ports", help="refresh the ports master cache / list ports missing from it")
+    pt.add_argument("--refresh", action="store_true",
+                    help="re-pull the whole live Ports table from the DB (replaces state/ports_cache.json)")
+    pt.add_argument("--missing", action="store_true",
+                    help="list ports in the vessels' API data that are not in the ports master")
+    pt.add_argument("--vessel", default="all", help="vessel key, or 'all' (with --missing)")
+    pt.add_argument("--history", action="store_true",
+                    help="with --missing: also scan the archived fetches, not just the current window")
+    pt.set_defaults(func=cmd_ports)
 
     e = sub.add_parser("explain", help="show the field-by-field mapping trace for a report/date")
     e.add_argument("--vessel", required=True)

@@ -7,7 +7,7 @@ list of columns) plus an optional transform. Files may `include:` another file
 Mapping entry forms (all valid):
 
     # shorthand: just a column name, transform auto-chosen from the field type
-    steaminghours: SteamingTime
+    steaminghours: SeaPassageTime
 
     # full form
     latitude:

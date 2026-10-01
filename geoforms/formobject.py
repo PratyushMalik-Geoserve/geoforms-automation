@@ -56,6 +56,9 @@ class BuildResult:
     warnings: list[str] = field(default_factory=list)
     unmapped_fields: list[str] = field(default_factory=list)
     tables_filled: dict[str, int] = field(default_factory=dict)
+    # set when the form must NOT be sent yet (e.g. its port is not in the ports
+    # master); the poller holds it and re-checks on every run
+    hold_reason: str | None = None
 
 
 # --------------------------------------------------------------------------- #
@@ -299,6 +302,7 @@ def build_form_object(
     fo: dict[str, Any] = {}
     verify_notes: list[str] = []
     warnings: list[str] = []
+    hold_reason: str | None = None
 
     # 1. metadata straight from the form HTML.
     fo.update(spec.metadata)
@@ -341,10 +345,12 @@ def build_form_object(
     # 3. master's name.
     _fill_master(fo, spec, store, vessel)
 
-    # 3b. port name. Resolve the CURRENT-port UNLOCODE -> name via SQL Server;
-    # fall back to PortName (matches the analyst names) then the raw code. Never
-    # use PortToPortUnlocode (that's a from-to route, not a port). Port is
-    # optional/blank for a noon at sea.
+    # 3b. port name. The CURRENT port must be in the ports master (the cached
+    # GeoPerform ports table): its UNLOCODE, or the source port NAME, must match a
+    # master entry, and the MASTER's name is sent. Otherwise the form is HELD until
+    # the port is added to the master (then a run with --fetch-ports sends it) —
+    # an unverified code/name is never sent. Never use PortToPortUnlocode (that's a
+    # from-to route, not a port). Port is blank for a noon at sea.
     _src_sorted = None
     if any(f in spec.fields for f in ("port", "cargoonboard", "vesselcondition",
                                       "latitude", "longitude", "dwt", "displacement")):
@@ -355,11 +361,12 @@ def build_form_object(
             fo.pop("port", None)
         else:
             code = _current_port_code(row, _src_sorted)
-            resolved = get_resolver().resolve(code, fallback=row.get("PortName"))
+            resolved, why = get_resolver().match(code, row.get("PortName"))
             if resolved:
                 fo["port"] = resolved
             else:
                 fo.pop("port", None)
+                hold_reason = why
 
     # 3c. cargo onboard: the report row's TotalCargoWeight is usually blank (it
     # lives on the cargo-op / shifting row), so carry forward the most recent
@@ -474,6 +481,24 @@ def build_form_object(
                     fo.pop("observeddistancesincelastreport", None)
                 else:
                     fo["observeddistancesincelastreport"] = f"{od:.2f}"
+            # Hours for the window, replacing the row's own value from the mapping:
+            #   Steaming Hrs    = total time at sea INCLUDING events and stoppages
+            #                     (SeaPassageTime + time stopped / drifting)
+            #   Main Engine Hrs = Steaming Hrs minus stoppage / drifting time
+            #                     (SeaPassageTime only)
+            # Only reported on noon-at-sea and arrival reports; blank elsewhere.
+            hrs_report = (fo.get("location") == "At Sea"
+                          or C.report_key(row.get("EventType", "")) == "arrival")
+            hrs = {"mainenginehrs": agg.sea_passage_h,
+                   "steaminghours": (None if agg.sea_passage_h is None
+                                     else round(agg.sea_passage_h + (agg.stoppage_h or 0.0), 2))}
+            for fld, val in hrs.items():
+                if fld not in spec.fields:
+                    continue
+                if hrs_report and val is not None:
+                    fo[fld] = f"{val:.2f}"
+                else:
+                    fo.pop(fld, None)
             dl = agg.engine_distance_nm
             if "distbyspeedlognm" in spec.fields:
                 if not dl or dl <= 0.05:
@@ -511,4 +536,5 @@ def build_form_object(
         warnings=warnings,
         unmapped_fields=unmapped,
         tables_filled=tables_filled,
+        hold_reason=hold_reason,
     )

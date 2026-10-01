@@ -76,6 +76,7 @@ def run_report(
         return RunResult(False, vessel.key, report, tgt,
                          f"No data folder {data_dir}. Run a fetch first (--fetch).")
     store = Datastore.load(data_dir)
+    _assert_single_vessel(store, vessel)
 
     # 2. mapping + form spec
     mapping = load_mapping(REPORT_MAPPINGS[report])
@@ -91,6 +92,26 @@ def run_report(
     return _deliver(vessel, settings, report, sel.row, store, spec, mapping,
                     dry_run, stem=stem, message=sel.reason,
                     source_rows=_window_rows(store, sel.row))
+
+
+def _assert_single_vessel(store: Datastore, vessel: VesselConfig) -> None:
+    """Refuse to build anything from a data folder holding another ship's rows.
+    The fetch already filters and validates by ShipId; this guards against stale
+    or hand-copied CSVs (2026-09-30: EAGLE PASSOS's logabstractentries held 79
+    ships and 64 other ships' reports were sent under its name)."""
+    for table in ("logabstractentries", "eventreports", "fuels"):
+        if not store.has(table):
+            continue
+        df = store.table(table)
+        if df.empty or "ShipId" not in df.columns:
+            continue
+        ids = {str(v).strip() for v in df["ShipId"].dropna()}
+        bad = sorted(i for i in ids if i.split(".")[0] != str(vessel.ship_id))
+        if bad:
+            raise RuntimeError(
+                f"{vessel.key}: data/{vessel.key}/{table} holds rows for other ShipIds "
+                f"{bad[:5]}{' ...' if len(bad) > 5 else ''} (expected {vessel.ship_id}) — "
+                f"nothing built or sent. Re-fetch this vessel (--fetch --fresh).")
 
 
 def _recipient(vessel, settings, spec) -> str:
@@ -228,15 +249,16 @@ def _bunker_tables(fuels_grp: list[dict], masses: list[dict],
 
 
 def _bdn_port(fuels_row: dict):
-    """Resolve the bunkering port from the fuels row's nested `BdnLocation`."""
+    """Bunkering port from the fuels row's nested `BdnLocation`, checked against the
+    ports master: (master name, "") or (None, hold reason) — see PortResolver.match."""
     from .eventdata import parse_event_report_data
     from .ports import get_resolver
     loc = parse_event_report_data(fuels_row.get("BdnLocation"))
     if not isinstance(loc, dict):
-        return None
+        return None, "no bunkering location (BdnLocation) in the source data"
     code = str(loc.get("Unlocode") or "").strip()
     name = str(loc.get("PortName") or "").strip()
-    return get_resolver().resolve(code, fallback=name) or name or None
+    return get_resolver().match(code, name)
 
 
 # form field -> BunkeringDetails datetime keys (local, UTC) for the offset.
@@ -310,6 +332,13 @@ def _deliver(vessel, settings, report, report_row, store, spec, mapping, dry_run
              form_overrides=None, mailer=None) -> RunResult:
     build = build_form_object(spec, mapping, report_row, store, vessel, extra_rows=extra_rows)
     fo = build.form_object
+    if (form_overrides or {}).get("_hold_reason"):
+        build.hold_reason = form_overrides["_hold_reason"]
+    if build.hold_reason:
+        # not sendable yet (e.g. port not in the ports master): nothing is encrypted,
+        # written or emailed; the poller holds it and re-checks every run
+        return RunResult(True, vessel.key, report, stem, f"{message} — HELD: {build.hold_reason}",
+                         held=True, verify_notes=build.verify_notes, warnings=build.warnings)
     if fuel_rows and "gsfueltypeandquantity" in spec.fields:
         fo["gsfueltypeandquantity"] = fuel_rows
     for _k, _v in (form_overrides or {}).items():
@@ -386,6 +415,24 @@ def _deliver(vessel, settings, report, report_row, store, spec, mapping, dry_run
     return result
 
 
+def poll_fetch_window(settings: Settings, since: str | None, until: str | None,
+                      today: date | None = None) -> tuple[date, date]:
+    """(start, end) of the data a `poll` fetches — the same for every vessel, so a
+    `--vessel all` run can fetch the fleet once (fetch.fetch_fleet_data)."""
+    from datetime import timedelta
+
+    from .transforms import _parse_dt
+
+    today = today or date.today()
+    hold_days = int(settings.completeness.get("hold_days", 21))
+    s_date = (_parse_dt(since).date() if since and _parse_dt(since) else None)
+    u_date = (_parse_dt(until).date() if until and _parse_dt(until) else None)
+    buf = timedelta(days=hold_days)
+    fetch_end = min(today, (u_date + buf)) if u_date else today
+    fetch_start = (s_date - buf) if s_date else (today - timedelta(days=hold_days + 7))
+    return fetch_start, fetch_end
+
+
 def run_new_reports(
     vessel_key: str,
     *,
@@ -440,9 +487,7 @@ def run_new_reports(
         # closing Departure after `until`. With `until` set (a bounded backfill),
         # cap the fetch at until+buffer instead of pulling everything up to today —
         # e.g. sending December only fetches ~Nov..Jan, not Nov..today.
-        buf = timedelta(days=hold_days)
-        fetch_end = min(today, (u_date + buf)) if u_date else today
-        fetch_start = (s_date - buf) if s_date else (today - timedelta(days=hold_days + 7))
+        fetch_start, fetch_end = poll_fetch_window(settings, since, until, today)
         fetch_vessel_data(vessel, settings, end=fetch_end, start=fetch_start,
                           fresh=True, quiet=not verbose)
 
@@ -450,6 +495,7 @@ def run_new_reports(
     if not data_dir.exists():
         return [RunResult(False, vessel.key, "-", "-", f"No data folder {data_dir}.")]
     store = Datastore.load(data_dir)
+    _assert_single_vessel(store, vessel)
     all_rows = store.rows("logabstractentries")
 
     # Timeline for the completeness check = all fetched rows + the stored
@@ -537,8 +583,21 @@ def run_new_reports(
                                source_rows=_window_rows(store, r), mailer=mailer)
             except Exception as e:
                 res = RunResult(False, vessel.key, rkey, stem, f"send failed: {e}")
+            if res.held:
+                # built but not sendable (port not in the ports master): HELD like an
+                # incomplete report — re-checked every run, STUCK + analyst alert
+                # after hold_days
+                cnt["completed"] -= 1
+                if age > hold_days:
+                    res.held, res.stuck = False, True
+                    res.message = f"{res.message} — STUCK ({age}d old)"
+                    stuck.append(res); cnt["blocked"] += 1
+                else:
+                    cnt["held"] += 1
             results.append(res)
-            if res.ok:
+            if res.held or res.stuck:
+                pass
+            elif res.ok:
                 extra = [r]                       # proration continuity
                 consecutive_fail = 0
                 if res.sent and not dry_run:
@@ -614,7 +673,8 @@ def run_new_reports(
                 # masses from THIS bunkering's event only (not the global list), so a
                 # grade lifted at several ports gets its own port's quantity.
                 fuel_rows, bio_rows = _bunker_tables(frs, _row_bunker_masses(ev), fuel_types)
-                overrides = {"bdnbiofuel": bio_rows, "port": _bdn_port(head)}
+                port, port_why = _bdn_port(head)
+                overrides = {"bdnbiofuel": bio_rows, "port": port, "_hold_reason": port_why}
                 if reporttime:
                     overrides["reporttime"] = reporttime
                 overrides.update(_bunker_details(store, ev))
@@ -633,6 +693,13 @@ def run_new_reports(
                 except Exception as e:
                     res = RunResult(False, vessel.key, "bunker", stem, f"send failed: {e}")
                 results.append(res)
+                if res.held:
+                    # bunkers go out in BdnDateTime order behind one watermark, so a
+                    # held bunker stops the pass: later ones wait, nothing is skipped
+                    cnt["held"] += 1
+                    if verbose:
+                        print_result(res)
+                    break
                 cnt["completed"] += 1
                 if res.ok:
                     if res.sent and not dry_run:
@@ -656,7 +723,6 @@ def run_new_reports(
     # re-run and a later live run still sends those reports.
     if not dry_run:
         save_state(vessel_key, st)
-    get_resolver().save()
     if not results:
         results.append(RunResult(True, vessel.key, "-", "-",
                                  "No new reports to send (all up to date)."))

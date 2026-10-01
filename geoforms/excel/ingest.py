@@ -37,6 +37,8 @@ class IngestSummary:
     reports_held: int = 0           # tiling failure
     reports_incomplete: int = 0     # a key column (IMO/Form Id/Report Date/Voyage) is empty
     reports_fuel: int = 0           # a fuel column has no valid fuel type on this form
+    reports_port: int = 0           # a port name is not in the ports master (held)
+    bunkers_port: int = 0
     reports_unroutable: int = 0     # unknown Form Identifier
     reports_failed: int = 0         # send error
     bunkers_sent: int = 0
@@ -46,12 +48,62 @@ class IngestSummary:
     incomplete_details: list[str] = field(default_factory=list)
     fuel_rows: dict = field(default_factory=dict)      # fuel name -> [excel rows affected]
     fuel_reason: dict = field(default_factory=dict)    # fuel name -> what to fix
+    port_rows: dict = field(default_factory=dict)      # port problem -> [excel rows affected]
+    upcoming_rows: dict = field(default_factory=dict)  # unmatched upcoming port -> [excel rows] (sent)
     orphan_rows: int = 0            # rows that couldn't even be attributed to a report
     throttled: int = 0              # transient Graph retries (429/5xx) during this run
     emails_sent: int = 0            # actual Graph calls made
     send_seconds: float = 0.0       # wall time inside send_mail (pacing + HTTP + backoff)
     moved_to: str = ""
     move_error: str = ""
+
+
+def _check_ports(fo: dict, location: str | None,
+                 needs_port: bool) -> tuple[list[str], list[str]]:
+    """Port names are upper-cased and checked against the ports master (the cached
+    GeoPerform Ports table, state/ports_cache.json): an EXACT master name (or a
+    UNLOCODE in the master); matched values are replaced by the master name.
+    Returns (problems, notes):
+      * `port` — must match; required when `needs_port` (in-port / arrival /
+        departure / bunker), blank on a noon at sea is fine. A problem HOLDS the
+        record.
+      * upcoming `upcomingport` — never holds: a match takes the master name, an
+        unmatched value is sent as-is in UPPER CASE and returned as a note; blank
+        is fine (the table is optional)."""
+    from ..ports import get_resolver, is_unlocode
+
+    res = get_resolver()
+
+    def check(value):
+        # the Excel column holds a port NAME: always try it as an exact name; a
+        # code-shaped value (e.g. "BRSSO") is also tried as a UNLOCODE. (Five-letter
+        # names like VARNA or DAKAR are code-shaped too, so never skip the name.)
+        v = str(value or "").strip().upper()
+        return res.match(v if is_unlocode(v) else None, v)
+
+    problems: list[str] = []
+    val = fo.get("port")
+    if str(val or "").strip():
+        name, _ = check(val)
+        if name:
+            fo["port"] = name
+        else:
+            problems.append(f"Port {str(val).strip().upper()!r} is not in the ports master")
+    elif needs_port:
+        fo.pop("port", None)
+        problems.append(f"Port is blank (required: {location or 'arrival/departure'} report)")
+    notes: list[str] = []
+    for row in fo.get("upcomingPorts") or []:
+        up = row.get("upcomingport")
+        if not str(up or "").strip():
+            continue
+        name, _ = check(up)
+        if name:
+            row["upcomingport"] = name
+        else:
+            row["upcomingport"] = str(up).strip().upper()
+            notes.append(f"Upcoming Port {row['upcomingport']!r} is not in the ports master")
+    return problems, notes
 
 
 def _recipient(vessel: ExcelVesselConfig, spec) -> str:
@@ -280,6 +332,25 @@ def run_file(path: Path, *, send: bool, settings: Settings | None = None,
                           flush=True)
             continue
 
+        # port gate: the report's port must be in the ports master (an unmatched
+        # Upcoming Port is only noted — the report is still sent)
+        port_problems, port_notes = _check_ports(fo, location, needs_port=(location != "At Sea"))
+        if port_problems:
+            summ.reports_port += 1
+            prog.close()
+            for pr in port_problems:
+                if pr not in summ.port_rows:      # alert once per problem, rows in summary
+                    print(f"    [PORT ] {pr} (first: Excel row {report.main_row_no}, "
+                          f"{rkey} @ {report.report_dt_raw}) -- affected records HELD", flush=True)
+                summ.port_rows.setdefault(pr, []).append(report.main_row_no)
+            continue
+        for nt in port_notes:
+            if nt not in summ.upcoming_rows:
+                prog.close()
+                print(f"    [NOTE ] {nt} (first: Excel row {report.main_row_no}) -- sent as-is",
+                      flush=True)
+            summ.upcoming_rows.setdefault(nt, []).append(report.main_row_no)
+
         # hold gate: Departure and Noon-In-Port must have events tiling the period
         if rkey == "departure" or (rkey == "noon" and location == "In Port"):
             prev_dt = reports[i - 1].report_dt_raw if i > 0 else None
@@ -347,6 +418,17 @@ def run_file(path: Path, *, send: bool, settings: Settings | None = None,
                 print(f"    [FUEL  ] {summ.fuel_reason[g]}  -- affected bunkers NOT SENT",
                       flush=True)
             continue
+        port_problems, _ = _check_ports(fo, None, needs_port=True)
+        if port_problems:
+            summ.bunkers_port += 1
+            prog.close()
+            for pr in port_problems:
+                key = f"(bunker sheet) {pr}"
+                if key not in summ.port_rows:
+                    print(f"    [PORT ] {key} (first: row {bunker.excel_row}, "
+                          f"{bunker.delivery_dt_raw}) -- affected bunkers HELD", flush=True)
+                summ.port_rows.setdefault(key, []).append(bunker.excel_row)
+            continue
         bdt = M.parse_excel_dt(bunker.delivery_dt_raw)
         grade = str(bunker.fuel_grade or "fuel").replace(" ", "")
         stem = f"bunker_{_compact(bdt, bunker.delivery_dt_raw)}_{grade}"
@@ -381,7 +463,10 @@ def run_file(path: Path, *, send: bool, settings: Settings | None = None,
         save_state(vessel.key, st)
         # Move the ingested file aside. NEVER fatal: the sends already happened and
         # are recorded, so a locked/undeletable file must not hide the summary.
-        if summ.reports_failed == 0 and summ.bunkers_failed == 0:
+        # A port hold is fixed in the ports master, not the workbook: keep the file in
+        # excel_new/ so a re-run after the master update sends the held records
+        # (already-sent ones are skipped).
+        if summ.reports_failed == 0 and summ.bunkers_failed == 0                 and summ.reports_port == 0 and summ.bunkers_port == 0:
             try:
                 summ.moved_to = _move_file(path)
             except OSError as e:
@@ -409,10 +494,10 @@ def _print_summary(s: IngestSummary, dry_run: bool) -> None:
     print(f"    {'-'*62}")
     print(f"    reports  => {verb} {s.reports_sent:<4} | already {s.reports_skipped:<4} "
           f"| HELD {s.reports_held:<3} | INCOMPLETE {s.reports_incomplete:<3} "
-          f"| FUEL {s.reports_fuel:<3} | unroutable {s.reports_unroutable:<3} "
-          f"| failed {s.reports_failed}")
+          f"| FUEL {s.reports_fuel:<3} | PORT {s.reports_port:<3} "
+          f"| unroutable {s.reports_unroutable:<3} | failed {s.reports_failed}")
     print(f"    bunkers  => {verb} {s.bunkers_sent:<4} | already {s.bunkers_skipped:<4} "
-          f"| failed {s.bunkers_failed}")
+          f"| PORT {s.bunkers_port:<3} | failed {s.bunkers_failed}")
     if s.emails_sent:
         interval = float(env("GRAPH_SEND_MIN_INTERVAL_S", "2.0") or 2.0)
         avg = s.send_seconds / s.emails_sent
@@ -451,6 +536,21 @@ def _print_summary(s: IngestSummary, dry_run: bool) -> None:
         print( "        (c) if this fuel really is a manual-entry biofuel, remove its name from")
         print( "            the alias table so it passes through verbatim.")
         print( "      Re-run the dry run until FUEL is 0 before sending.")
+    if s.port_rows:
+        n = s.reports_port + s.bunkers_port
+        print(f"    PORT NOT IN PORTS MASTER - {n} record(s) HELD (not sent):")
+        for prob, rows in s.port_rows.items():
+            shown = ", ".join(str(r) for r in rows[:10]) + (" ..." if len(rows) > 10 else "")
+            print(f"        - {prob}: {len(rows)} record(s); Excel rows: {shown}")
+        print( "      TO FIX: add the port (exact name, and its UNLOCODE) to the ports master,")
+        print( "      run `python -m geoforms ports --refresh`, then re-ingest this file (it")
+        print( "      stays in excel_new/; already-sent records are skipped). Or correct the")
+        print( "      port name in the Excel to the master's exact name.")
+    if s.upcoming_rows:
+        print("    UPCOMING PORT not in the ports master (reports SENT, value as-is in upper case):")
+        for nt, rows in s.upcoming_rows.items():
+            shown = ", ".join(str(r) for r in rows[:10]) + (" ..." if len(rows) > 10 else "")
+            print(f"        - {nt}: {len(rows)} report(s); Excel rows: {shown}")
     if s.held_details:
         print("    HELD (events don't tile — fix & re-ingest):")
         for d in s.held_details:

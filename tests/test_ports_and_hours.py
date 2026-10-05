@@ -183,3 +183,28 @@ def test_stoppage_begun_before_the_window_is_still_excluded_from_me_hours():
             _row("NoonSea", "2026-01-22 12:00", "4", 43200, dur_s=43200)]
     agg = aggregate_report(rows[-1], rows)
     assert agg.sea_passage_h == 12.0 and agg.stoppage_h == 12.0
+
+
+def test_bunker_form_is_not_held_by_the_report_port_gate():
+    """Regression (2026-10-05): the report-port gate ran on the BUNKER form, which is
+    built from a fuels row (no PortUnlocode/PortTo/PortName), and held every bunker
+    with 'no port UNLOCODE or name' although fuels.BdnLocation carried the port."""
+    import pandas as pd
+    import pytest
+    from geoforms.config import load_vessel
+    from geoforms.datastore import Datastore
+    from geoforms.formobject import build_form_object
+    from geoforms.formspec import load_formspec
+    from geoforms.mapping import load_mapping
+
+    v = load_vessel("eagle_paraiso")
+    if not v.form_html.exists():
+        pytest.skip("vessel form HTML not present")
+    m = load_mapping("bunker_report")
+    spec = load_formspec(str(v.form_html), m.form_id)
+    fuels = pd.DataFrame([{"Id": "1", "ShipId": "120", "TypeKey": "RMG180", "BdnNumber": "PA-001044/2026",
+                           "BdnDateTime": "2026-10-01 11:12:00+00:00",
+                           "BdnLocation": "{'Kind': 'Port', 'PortName': 'Sao Sebastiao', 'Unlocode': 'BRSSO'}"}])
+    store = Datastore({"fuels": fuels, "logabstractentries": pd.DataFrame()})
+    build = build_form_object(spec, m, store.rows("fuels")[0], store, v)
+    assert build.hold_reason is None

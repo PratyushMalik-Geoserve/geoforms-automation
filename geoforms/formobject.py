@@ -351,12 +351,15 @@ def build_form_object(
     # the port is added to the master (then a run with --fetch-ports sends it) —
     # an unverified code/name is never sent. Never use PortToPortUnlocode (that's a
     # from-to route, not a port). Port is blank for a noon at sea.
+    # Only for the performance reports (built from logabstractentries): a BUNKER
+    # form is built from a fuels row, which has no PortUnlocode/PortTo/PortName —
+    # its port comes from fuels.BdnLocation and is checked by pipeline._bdn_port.
     _src_sorted = None
     if any(f in spec.fields for f in ("port", "cargoonboard", "vesselcondition",
                                       "latitude", "longitude", "dwt", "displacement")):
         _src_sorted = sorted(store.rows(mapping.source_table),
                              key=lambda r: (str(r.get("LocalTime", "")), str(r.get("SortNumber", ""))))
-    if "port" in spec.fields:
+    if "port" in spec.fields and mapping.source_table == "logabstractentries":
         if fo.get("location") == "At Sea":
             fo.pop("port", None)
         else:

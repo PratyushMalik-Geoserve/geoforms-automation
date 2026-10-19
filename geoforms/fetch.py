@@ -197,6 +197,10 @@ def fetch_fleet_data(
                         tname = table.name
                         date_col, col_type = _resolve_date_column(tname, date_columns)
                         full = _is_full_export(tname, full_tables)
+                        if full:
+                            # Full export = every row of OUR ships, no date window
+                            # (the ShipId predicate + _only_ship below still apply).
+                            date_col = col_type = None
                         if date_col is None and not full and not export_unmapped:
                             continue
                         fname = _safe_name(schema.name, tname)

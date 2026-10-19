@@ -163,6 +163,30 @@ def test_fleet_fetch_failure_leaves_every_folder_untouched(tmp_path, share, monk
     assert not list(tmp_path.glob("_staging_fetch_*"))
 
 
+def test_full_export_table_has_no_date_window_but_is_still_split_by_ship(tmp_path, share, monkeypatch):
+    """voyages is a full export (a LastChangedOn window would drop voyage rows not
+    re-saved recently) - but each vessel's folder must still hold only its rows."""
+    from datetime import date
+
+    class _Voyages(_Client):
+        def list_tables(self, schema):
+            return [SimpleNamespace(name="silver_slog_voyages")]
+    monkeypatch.setattr(F.delta_sharing, "SharingClient", _Voyages)
+    old = FLEET.assign(ReportingTime="2024-01-01 00:00:00+00:00")     # far outside the window
+    monkeypatch.setattr(F.delta_sharing, "load_as_pandas",
+                        lambda url, jsonPredicateHints=None, **kw:
+                        share["predicates"].append(jsonPredicateHints) or old.copy())
+    s = _settings(tmp_path)
+    s.fetch["date_columns"]["silver_slog_voyages"] = ["ReportingTime", "timestamp"]   # even if left in
+    s.fetch["full_export_tables"] = ["silver_slog_voyages"]
+    out = F.fetch_fleet_data(_fleet(tmp_path), s, end=date(2026, 9, 30), fresh=True, quiet=True)
+    assert "ReportingTime" not in share["predicates"][0]                # no date filter
+    assert '"121"' in share["predicates"][0] and '"132"' in share["predicates"][0]
+    for key, sid, n in (("eagle_passos", 121, 2), ("eagle_paraiso", 132, 1)):
+        df = pd.read_csv(out[key]["silver_slog_voyages"])
+        assert set(df.ShipId) == {sid} and len(df) == n
+
+
 def test_poll_window_is_shared_by_all_vessels():
     from datetime import date
     from geoforms.pipeline import poll_fetch_window

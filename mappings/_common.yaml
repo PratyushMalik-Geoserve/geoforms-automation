@@ -111,9 +111,12 @@ fields:
     source: MeLoad
     transform: extract_percent
     note: "'ME1 : 32%' -> 32. Verified vs the Excel 'ME Output %'."
-  # cpspeed ("CP Speed") and mainenginerevs ("ME Counter") are left BLANK by the
-  # analyst in every Excel report, so we don't emit them. Uncomment to fill:
-  #   cpspeed: {source: IntendedSpeedNext24Hrs, transform: round, precision: 2}
+  # cpspeed ("CP / Ordered Speed (knots)") is NOT bound here: the builder fills it
+  # (formobject step 3g -> geoforms/speedorder.py) from the report's linked speed
+  # order in voyages.SpeedOrders (m/s -> kn), else its voyage row's order. Do not
+  # bind IntendedSpeedNext24Hrs: it is the crew's plan, in m/s, not the order.
+  # mainenginerevs ("ME Counter") is left BLANK by the analyst in every Excel
+  # report, so we don't emit it. Uncomment to fill:
   #   mainenginerevs: {source: [MeAverageRotationalSpeed, SteamingTime], transform: product, precision: 0}
   # A/E generators from the raw event's per-engine records (eventdata). AE_AE1..4
   # map to Generator 1..4; idle engines come out blank. kWh = power(W)*hours.

@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import classification as C
+from . import speedorder
 from . import transforms as T
 from .aggregate import (aggregate_report, changeover_labels, collect_cargo_ops,
                         collect_changeovers, fuel_spec_for, to_form_tables)
@@ -434,6 +435,19 @@ def build_form_object(
             val = T.apply_transform(tname, raw, fm.params if fm else None)
             if not T.is_empty(val):
                 fo[fld] = val
+
+    # 3g. CP / Ordered Speed: the report's linked speed order, else its voyage
+    # row's order (speedorder.py). A missing data row HOLDS the report; a row
+    # that simply has no order leaves the field blank.
+    if "cpspeed" in spec.fields and mapping.source_table == "logabstractentries":
+        fo.pop("cpspeed", None)
+        if speedorder.applies(row):
+            osp = speedorder.ordered_speed(row, store)
+            warnings.extend(osp.warnings)
+            if osp.hold:
+                hold_reason = f"{hold_reason}; {osp.hold}" if hold_reason else osp.hold
+            elif osp.knots is not None:
+                fo["cpspeed"] = osp.knots
 
     # 4. tables.
     tables_filled: dict[str, int] = {}

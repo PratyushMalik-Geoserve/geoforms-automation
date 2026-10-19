@@ -21,15 +21,19 @@ fetch:
   # Per-table incremental date column: "col" (date) or [col, timestamp].
   # Mirrors the original DataDownloaderParallelFiltered.py.
   date_columns:
-    silver_slog_voyages: [LastChangedOn, timestamp]
     silver_slog_fuels: [BdnDateTime, timestamp]
     silver_slog_officers: [LastChangedOn, timestamp]
     silver_slog_configurations: [LastChangedOn, timestamp]
     silver_slog_eventreports: [LastChangedOn, timestamp]
     silver_slog_billofladings: [LastChangedOn, timestamp]
     silver_slog_logabstractentries: [ReportingTime, timestamp]
-  # Reference tables pulled in full (no date filter).
+  # Tables pulled in full (no date filter) - still restricted to the vessel's
+  # ShipId and saved per vessel. voyages is here because the ordered speed of a
+  # report is looked up in its voyage row: a LastChangedOn window would drop
+  # voyage rows that were not re-saved recently, so their reports could not be
+  # matched.
   full_export_tables:
+    - silver_slog_voyages
     - silver_slog_ships
     - silver_slog_managementdata
     - silver_slog_operatingmaterials

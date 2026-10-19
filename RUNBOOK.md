@@ -184,7 +184,8 @@ each is and how it's used:
 | **`logabstractentries`** | 43 | The **flattened "log abstract"** — one tidy row per event with 457 ready-to-use columns (drafts, ROB by fuel class, distances, consumptions, position, times). | ✅ **Primary source** for Noon/Arrival/Departure. This is what the mapping reads. |
 | **`eventreports`** | 63 | The **raw event** behind each log-abstract row. Column `EventReportData` is a big nested blob (134 sections: per-engine, per-boiler, weather detail, berthings, speed orders, fuel ROBs by id…). Joins via `eventreports.Id == logabstractentries.EventId`. | ✅ **Now wired for the WEATHER block** (air temp, sea temp, barometric pressure, wind force/direction, sea height) via `table: eventdata`. More sections available on request. |
 | **`fuels`** | **0 (empty)** | BDN / bunkering records (fuel grade, density, sulphur, BDN number…). | Needed for the **Bunker Report**. Empty in your sample, so the bunker mapping is a documented skeleton until a bunkering appears. |
-| voyages, ships, managementdata, officers, operatingmaterials, configurations, billofladings | small/empty | Reference/dimension tables (vessel name, voyage, master, oil densities). | ships/officers used for identity & master's name; others available to mappings via `table:`. |
+| **`voyages`** | one row per passage | Voyage rows (one per passage, e.g. `2620` / `2620D`) with `SpeedOrders` (ordered speed in **m/s**) and `Stages` (ballast/laden, `TurnPort`). Fetched as a **full export** for the vessel's ShipId (no date window). | ✅ **CP / Ordered Speed** (`geoforms/speedorder.py`): the report's linked `SpeedOrderId`, else its voyage row's order. |
+| ships, managementdata, officers, operatingmaterials, configurations, billofladings | small/empty | Reference/dimension tables (vessel name, master, oil densities). | ships/officers used for identity & master's name; others available to mappings via `table:`. |
 
 ### Did I use all three? — honest answer
 

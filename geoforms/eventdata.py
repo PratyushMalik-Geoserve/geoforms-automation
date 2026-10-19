@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import re
 import zoneinfo
 from functools import lru_cache
 from typing import Any
@@ -61,6 +62,42 @@ def _parse_str(s: str) -> dict:
         return obj if isinstance(obj, dict) else {}
     except Exception:
         return {}
+
+
+# A numpy array of structs prints its items on separate lines with NO comma
+# between them ("[{...}\n {...}]"), which is not valid Python. Seen on voyages
+# rows with more than one speed order.
+_ARRAY_GAP = re.compile(r"\}\s*\n\s*\{")
+
+
+@lru_cache(maxsize=4096)
+def _parse_list_str(s: str) -> tuple:
+    if s[0] == "[":
+        try:
+            obj = json.loads(s)
+            return tuple(obj) if isinstance(obj, list) else ()
+        except (json.JSONDecodeError, ValueError):
+            pass
+    for text in (s, _ARRAY_GAP.sub("}, {", s)):
+        try:
+            obj = eval(text, _REPR_NS)  # noqa: S307 - trusted local data, no builtins
+            return tuple(obj) if isinstance(obj, (list, tuple)) else ()
+        except Exception:
+            continue
+    return ()
+
+
+def parse_struct_list(raw: Any) -> list[dict]:
+    """A list-of-structs column (voyages.SpeedOrders, voyages.Stages) as a list of
+    dicts. Accepts JSON or the Python/numpy repr; [] on failure/empty. Read-only."""
+    if raw is None or isinstance(raw, float):
+        return []
+    if isinstance(raw, (list, tuple)):
+        return [x for x in raw if isinstance(x, dict)]
+    s = str(raw).strip()
+    if not s or s.lower() in ("nan", "none", "null", "[]"):
+        return []
+    return [x for x in _parse_list_str(s) if isinstance(x, dict)]
 
 
 def parse_event_report_data(raw: Any) -> dict:

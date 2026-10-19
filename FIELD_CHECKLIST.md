@@ -41,7 +41,7 @@ Unmapped reason categories: **A** = wireable now (data present) | **B** = column
 
 **DISTANCE AND VESSEL**
 
-- [x] `cpspeed` (data: IntendedSpeedNext24Hrs -> round)
+- [x] `cpspeed` (builder: speedorder.py - linked voyages speed order, m/s -> kn)
 - [x] `observeddistancesincelastreport` (data: DistanceOverGround -> meters_to_nm)
 - [x] `enginedistance` (data: DistanceThroughWater -> meters_to_nm)
 - [x] `distbyspeedlognm` (data: DistanceThroughWater -> meters_to_nm)
@@ -194,7 +194,7 @@ Unmapped reason categories: **A** = wireable now (data present) | **B** = column
 
 **DISTANCE AND VESSEL**
 
-- [x] `cpspeed` (data: IntendedSpeedNext24Hrs -> round)
+- [x] `cpspeed` (builder: speedorder.py - linked voyages speed order, m/s -> kn)
 - [x] `observeddistancesincelastreport` (data: DistanceOverGround -> meters_to_nm)
 - [x] `enginedistance` (data: DistanceThroughWater -> meters_to_nm)
 - [x] `distbyspeedlognm` (data: DistanceThroughWater -> meters_to_nm)
@@ -345,7 +345,7 @@ Unmapped reason categories: **A** = wireable now (data present) | **B** = column
 
 **DISTANCE AND VESSEL**
 
-- [x] `cpspeed` (data: IntendedSpeedNext24Hrs -> round)
+- [x] `cpspeed` (builder: speedorder.py - linked voyages speed order, m/s -> kn)
 - [x] `observeddistancesincelastreport` (data: DistanceOverGround -> meters_to_nm)
 - [x] `mainenginehrs` (data: SteamingTime -> seconds_to_hours)
 - [x] `reportedspeed` (data: AverageSpeedSinceLastReport -> round)

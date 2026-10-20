@@ -560,6 +560,16 @@ object — check the event table), `source\*.csv` (the raw rows used).
   in the master, or the source port name, upper-cased, is EXACTLY a master name
   (also upper-cased — no other tolerance); the MASTER's name is sent, always in
   UPPER CASE.
+  **API vessels — port-call fallback by position** (`geoforms/portcalls.py`): when
+  the code/name match fails, the port is the closest master port **within 3 nm**
+  of, in order: the call's all-fast event (first `Arrival` row), then its in-port
+  noons (first one within 3 nm decides), then — only once the call is finished —
+  its unberthing event (last `Departure` row). It is decided ONCE per port call
+  (Arrival report → Departure report), saved in `state/<vessel>.port_calls.json`
+  (real runs only), and every report of the call reuses it; a report whose own
+  code/name matches always uses its own match. The Arrival / Departure REPORT
+  positions (2-10 nm out) are never used. While no position decides it, the
+  Arrival is held and goes out with the first in-port report that does.
   Otherwise the form is **HELD** (`port … is not in the ports master`), nothing is
   sent, and after `hold_days` it turns STUCK and alerts the analyst. Fix: add the
   port + UNLOCODE to the master, then run with `--fetch-ports` — the held form sends
@@ -568,7 +578,9 @@ object — check the event table), `source\*.csv` (the raw rows used).
     (IsDeleted = 0) and REPLACES `state/ports_cache.json` (old file → `.bak`); it
     fails loudly and leaves the cache untouched if the DB can't be read. The cache
     keeps every live name, including the ~4,300 ports with no real UNLOCODE (most
-    FPSOs / STS areas). `poll --fetch-ports` does the same refresh up front.
+    FPSOs / STS areas), and each port's position (`DD MM' N` → decimal degrees;
+    ~190 ports with unparseable coordinates are left out of the distance check).
+    `poll --fetch-ports` does the same refresh up front.
   - `python -m geoforms ports --missing --history` lists every port in the API
     vessels' data (current window + archives) that would hold, with the action to
     take in the master → `output/ports_missing_<date>.csv`. Add `--refresh` to do

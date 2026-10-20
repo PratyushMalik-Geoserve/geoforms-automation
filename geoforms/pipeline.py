@@ -14,6 +14,7 @@ from . import codegen, emailbody
 from .config import Settings, VesselConfig, env, env_bool, load_settings, load_vessel
 from .datastore import Datastore
 from .fetch import fetch_vessel_data
+from .portcalls import CallPortCache
 from .formobject import build_form_object
 from .formspec import load_formspec
 from .mapping import load_mapping
@@ -77,6 +78,9 @@ def run_report(
                          f"No data folder {data_dir}. Run a fetch first (--fetch).")
     store = Datastore.load(data_dir)
     _assert_single_vessel(store, vessel)
+    # ports decided per port call from the vessel's position (portcalls.py);
+    # remembered across runs only when this run really sends
+    store.port_calls = CallPortCache(vessel.key, persist=not dry_run)
 
     # 2. mapping + form spec
     mapping = load_mapping(REPORT_MAPPINGS[report])
@@ -496,6 +500,9 @@ def run_new_reports(
         return [RunResult(False, vessel.key, "-", "-", f"No data folder {data_dir}.")]
     store = Datastore.load(data_dir)
     _assert_single_vessel(store, vessel)
+    # ports decided per port call from the vessel's position (portcalls.py);
+    # remembered across runs only when this run really sends
+    store.port_calls = CallPortCache(vessel.key, persist=not dry_run)
     all_rows = store.rows("logabstractentries")
 
     # Timeline for the completeness check = all fetched rows + the stored

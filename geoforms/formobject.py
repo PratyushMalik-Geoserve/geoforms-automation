@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import classification as C
-from . import speedorder
+from . import portcalls, speedorder
 from . import transforms as T
 from .aggregate import (aggregate_report, changeover_labels, collect_cargo_ops,
                         collect_changeovers, fuel_spec_for, to_form_tables)
@@ -348,9 +348,12 @@ def build_form_object(
 
     # 3b. port name. The CURRENT port must be in the ports master (the cached
     # GeoPerform ports table): its UNLOCODE, or the source port NAME, must match a
-    # master entry, and the MASTER's name is sent. Otherwise the form is HELD until
-    # the port is added to the master (then a run with --fetch-ports sends it) —
-    # an unverified code/name is never sent. Never use PortToPortUnlocode (that's a
+    # master entry, and the MASTER's name is sent. Otherwise the port call's port is
+    # taken from the vessel's position (closest master port within 3 nm of the
+    # all-fast event / first in-port noon / unberthing event, decided once per call:
+    # portcalls.py); failing that the form is HELD until the port is added to the
+    # master (then a run with --fetch-ports sends it) — an unverified code/name is
+    # never sent. Never use PortToPortUnlocode (that's a
     # from-to route, not a port). Port is blank for a noon at sea.
     # Only for the performance reports (built from logabstractentries): a BUNKER
     # form is built from a fuels row, which has no PortUnlocode/PortTo/PortName —
@@ -365,7 +368,13 @@ def build_form_object(
             fo.pop("port", None)
         else:
             code = _current_port_code(row, _src_sorted)
-            resolved, why = get_resolver().match(code, row.get("PortName"))
+            resolver = get_resolver()
+            resolved, why = resolver.match(code, row.get("PortName"))
+            if not resolved:
+                # not in the master by code/name: the port decided for this port
+                # call from the vessel's position (portcalls.py), else HELD
+                resolved, why = portcalls.resolve_by_position(
+                    row, _src_sorted, resolver, portcalls.cache_for(store), why)
             if resolved:
                 fo["port"] = resolved
             else:

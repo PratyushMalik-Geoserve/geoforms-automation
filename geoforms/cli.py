@@ -191,7 +191,8 @@ def cmd_ports(args) -> int:
             print(f"[ports] REFRESH FAILED (cache unchanged): {e}")
             return 1
         print(f"[ports] refreshed {res.cache_path}: {n['rows']} live ports, {n['names']} names, "
-              f"{n['codes']} UNLOCODEs ({n['no_code']} ports have no UNLOCODE); "
+              f"{n['codes']} UNLOCODEs ({n['no_code']} ports have no UNLOCODE), "
+              f"{n['positions']} with a position; "
               f"previous cache kept as {res.cache_path.name}.bak")
     if args.missing:
         from .portcheck import action_for, default_report_path, find_missing, write_report

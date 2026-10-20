@@ -7,15 +7,20 @@ to state/ports_cache.json — `python -m geoforms ports --refresh`, or `poll
 run needs no DB connectivity at all. A refresh REPLACES the cache (renamed or
 deleted ports do not linger); the previous file is kept as ports_cache.json.bak.
 
-Cache format (v2):
-    {"format": 2, "refreshed": "...", "rows": N,
+Cache format (v3):
+    {"format": 3, "refreshed": "...", "rows": N,
      "by_code": {"BRSSO": ["SAO SEBASTIAO"], "NOAGO": ["AAGOTNES", "AGOTNES"], ...},
-     "names":   ["SAO SEBASTIAO", "FPSO P-77 (FPSO)", ...]}
+     "names":   ["SAO SEBASTIAO", "FPSO P-77 (FPSO)", ...],
+     "positions": [["SAO SEBASTIAO", -23.5, -45.3833, 25053], ...]}
 `by_code` holds real 5-character UNLOCODEs only (country-only codes like "BR" and
 the "XZXXX" placeholder are not codes), names in master order (lowest PortId
 first). `names` holds EVERY live master name, including the ~2,000 ports that
 have no UNLOCODE (most FPSOs / STS areas) — the old code->name cache dropped them,
-so they could never match by name. A v1 cache ({code: name}) still loads.
+so they could never match by name. `positions` = [NAME, lat, lon, PortId] (decimal
+degrees, PortId order) for every port whose master Latitude/Longitude parses (the
+DB stores degrees + whole minutes, e.g. "23 30' S"); used by `nearest` for the
+port-call fallback (portcalls.py). v1 ({code: name}) and v2 caches still load (no
+positions until the next refresh).
 
 Uses **pymssql** — a pure-Python driver (FreeTDS bundled in the wheels), so there
 is NO dependency on a system ODBC driver. Credentials come from .env (SQL_SERVER /
@@ -30,6 +35,7 @@ production so `--fetch-ports` can refresh the table.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -40,6 +46,28 @@ from .config import REPO_ROOT, env, env_bool
 
 _UNLOCODE = re.compile(r"^[A-Z]{2}[A-Z0-9]{3}$")
 _PLACEHOLDER_CODES = {"XZXXX"}       # "unknown location" — shared by ~600 offshore points
+# Master coordinates: degrees, minutes, optional seconds, hemisphere ("23 30' S",
+# "23 30 S", "23 30' 15\" S"; the degree sign is sometimes garbled). Bare numbers
+# ("0", "1.5") carry no hemisphere and are not trusted.
+_DM = re.compile(r"^(\d{1,3})\D{0,2}\s+(\d{1,2}(?:\.\d+)?)'?\s*(?:(\d{1,2}(?:\.\d+)?)\"?)?\s*([NSEW])$")
+_EARTH_RADIUS_NM = 6371.0088 / 1.852
+
+
+def parse_dm(value) -> float | None:
+    """Master Latitude/Longitude text -> signed decimal degrees (None if unparseable)."""
+    m = _DM.match(str(value or "").strip().upper())
+    if not m:
+        return None
+    deg = int(m.group(1)) + float(m.group(2)) / 60 + float(m.group(3) or 0) / 3600
+    return -deg if m.group(4) in "SW" else deg
+
+
+def distance_nm(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Great-circle distance in nautical miles between two points in degrees."""
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    a = (math.sin((p2 - p1) / 2) ** 2
+         + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2)
+    return 2 * _EARTH_RADIUS_NM * math.asin(min(1.0, math.sqrt(a)))
 
 
 def is_unlocode(value: str | None) -> bool:
@@ -56,6 +84,7 @@ class PortResolver:
         self.cache_path = cache_path or (REPO_ROOT / "state" / "ports_cache.json")
         self.by_code: dict[str, list[str]] = {}
         self.names: set[str] = set()
+        self.positions: list[tuple[str, float, float]] = []
         self.meta: dict = {}
         if self.cache_path.exists():
             try:
@@ -66,9 +95,11 @@ class PortResolver:
         self._conn_tried = False
 
     def _load(self, data: dict) -> None:
-        if isinstance(data, dict) and data.get("format") == 2:
+        if isinstance(data, dict) and data.get("format") in (2, 3):
             self.by_code = {k.upper(): [str(n).upper() for n in v] for k, v in data["by_code"].items()}
             self.names = {str(n).upper() for n in data["names"]}
+            self.positions = [(str(p[0]).upper(), float(p[1]), float(p[2]))
+                              for p in data.get("positions") or []]
             self.meta = {k: data.get(k) for k in ("refreshed", "rows")}
         elif isinstance(data, dict):                       # v1: {code: name}
             self.by_code = {str(k).upper(): [str(v).upper()] for k, v in data.items() if v}
@@ -127,18 +158,22 @@ class PortResolver:
         name_col = env("SQL_PORTS_NAME_COLUMN", "Name")
         try:
             cur = conn.cursor()
-            cur.execute(f"SELECT [{code_col}], [{name_col}] FROM [{table}] "
-                        f"WHERE ISNULL([IsDeleted], 0) = 0 ORDER BY [PortId]")
+            cur.execute(f"SELECT [{code_col}], [{name_col}], [PortId], [Latitude], [Longitude] "
+                        f"FROM [{table}] WHERE ISNULL([IsDeleted], 0) = 0 ORDER BY [PortId]")
             rows = cur.fetchall()
         except Exception as e:
             raise PortsDBError(f"query on {table} failed: {e}") from e
         by_code: dict[str, list[str]] = {}
         names: list[str] = []
+        positions: list[list] = []
         seen: set[str] = set()
-        for code, name in rows:
+        for code, name, port_id, lat, lon in rows:
             nm = str(name or "").strip().upper()
             if not nm:
                 continue
+            la, lo = parse_dm(lat), parse_dm(lon)
+            if la is not None and lo is not None and abs(la) <= 90 and abs(lo) <= 180:
+                positions.append([nm, round(la, 6), round(lo, 6), port_id])
             if nm not in seen:
                 seen.add(nm)
                 names.append(nm)
@@ -147,8 +182,8 @@ class PortResolver:
                 by_code[c].append(nm)
         if not names:
             raise PortsDBError(f"{table} returned no ports — cache left unchanged")
-        data = {"format": 2, "refreshed": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                "rows": len(rows), "by_code": by_code, "names": names}
+        data = {"format": 3, "refreshed": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "rows": len(rows), "by_code": by_code, "names": names, "positions": positions}
         self.cache_path.parent.mkdir(parents=True, exist_ok=True)
         if self.cache_path.exists():
             shutil.copy2(self.cache_path, self.cache_path.with_suffix(".json.bak"))
@@ -157,7 +192,8 @@ class PortResolver:
         os.replace(tmp, self.cache_path)
         self._load(data)
         return {"rows": len(rows), "names": len(names), "codes": len(by_code),
-                "no_code": sum(1 for c, n in rows if not is_unlocode(str(c or "")))}
+                "no_code": sum(1 for r in rows if not is_unlocode(str(r[0] or ""))),
+                "positions": len(positions)}
 
     def load_all(self) -> int:
         """`poll --fetch-ports`: refresh the cache from the DB once, up front.
@@ -193,6 +229,19 @@ class PortResolver:
             return None, "no port UNLOCODE or name in the source data"
         return None, (f"port {nm or '-'} ({code or 'no UNLOCODE'}) is not in the ports master "
                       f"- add it, then run with --fetch-ports")
+
+    def nearest(self, lat: float, lon: float, max_nm: float) -> tuple[str | None, float | None]:
+        """Closest master port to (lat, lon) in decimal degrees: (NAME, distance nm)
+        when within `max_nm`, else (None, distance to the closest, or None when the
+        cache has no positions). Ties go to the lowest PortId (cache order)."""
+        best, best_d = None, None
+        for name, plat, plon in self.positions:
+            d = distance_nm(lat, lon, plat, plon)
+            if best_d is None or d < best_d:
+                best, best_d = name, d
+        if best_d is None or best_d > max_nm:
+            return None, best_d
+        return best, best_d
 
     def resolve(self, unlocode: str | None, fallback: str | None = None) -> str | None:
         """Lenient lookup (legacy): the master name for a code, else the fallback

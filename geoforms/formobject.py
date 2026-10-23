@@ -60,6 +60,9 @@ class BuildResult:
     # set when the form must NOT be sent yet (e.g. its port is not in the ports
     # master); the poller holds it and re-checks on every run
     hold_reason: str | None = None
+    # (port call key, port) when the form carries a port call's port: the poller
+    # locks it once the form is sent (portcalls.CallPortCache.lock)
+    port_call: tuple[str, str] | None = None
 
 
 # --------------------------------------------------------------------------- #
@@ -304,6 +307,7 @@ def build_form_object(
     verify_notes: list[str] = []
     warnings: list[str] = []
     hold_reason: str | None = None
+    port_call: tuple[str, str] | None = None
 
     # 1. metadata straight from the form HTML.
     fo.update(spec.metadata)
@@ -346,7 +350,9 @@ def build_form_object(
     # 3. master's name.
     _fill_master(fo, spec, store, vessel)
 
-    # 3b. port name. The CURRENT port must be in the ports master (the cached
+    # 3b. port name. A port a form of this port call was already SENT with stays
+    # the call's port (portcalls step 0), even if the source changed since. Else the
+    # CURRENT port must be in the ports master (the cached
     # GeoPerform ports table): its UNLOCODE, or the source port NAME, must match a
     # master entry, and the MASTER's name is sent. Otherwise the port call's port is
     # taken from the vessel's position (closest master port within 3 nm of the
@@ -369,14 +375,20 @@ def build_form_object(
         else:
             code = _current_port_code(row, _src_sorted)
             resolver = get_resolver()
-            resolved, why = resolver.match(code, row.get("PortName"))
+            calls = portcalls.cache_for(store)
+            resolved, why = portcalls.sent_port(row, _src_sorted, calls), ""
+            if not resolved:
+                resolved, why = resolver.match(code, row.get("PortName"))
             if not resolved:
                 # not in the master by code/name: the port decided for this port
                 # call from the vessel's position (portcalls.py), else HELD
                 resolved, why = portcalls.resolve_by_position(
-                    row, _src_sorted, resolver, portcalls.cache_for(store), why)
+                    row, _src_sorted, resolver, calls, why,
+                    code=code, name=row.get("PortName"))
             if resolved:
                 fo["port"] = resolved
+                key = portcalls.call_key(row, _src_sorted)
+                port_call = (key, resolved) if key else None
             else:
                 fo.pop("port", None)
                 hold_reason = why
@@ -563,4 +575,5 @@ def build_form_object(
         unmapped_fields=unmapped,
         tables_filled=tables_filled,
         hold_reason=hold_reason,
+        port_call=port_call,
     )

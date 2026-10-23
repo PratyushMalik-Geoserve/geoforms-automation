@@ -560,20 +560,31 @@ object — check the event table), `source\*.csv` (the raw rows used).
   in the master, or the source port name, upper-cased, is EXACTLY a master name
   (also upper-cased — no other tolerance); the MASTER's name is sent, always in
   UPPER CASE.
-  **API vessels — port-call fallback by position** (`geoforms/portcalls.py`): when
-  the code/name match fails, the port is the closest master port **within 3 nm**
-  of, in order: the call's all-fast event (first `Arrival` row), then its in-port
-  noons (first one within 3 nm decides), then — only once the call is finished —
-  its unberthing event (last `Departure` row). It is decided ONCE per port call
-  (Arrival report → Departure report), saved in `state/<vessel>.port_calls.json`
-  (real runs only), and every report of the call reuses it; a report whose own
-  code/name matches always uses its own match. The Arrival / Departure REPORT
-  positions (2-10 nm out) are never used. While no position decides it, the
-  Arrival is held and goes out with the first in-port report that does.
-  Otherwise the form is **HELD** (`port … is not in the ports master`), nothing is
-  sent, and after `hold_days` it turns STUCK and alerts the analyst. Fix: add the
-  port + UNLOCODE to the master, then run with `--fetch-ports` — the held form sends
-  on that run.
+  **API vessels — one port per port call** (`geoforms/portcalls.py`; a call =
+  Arrival report → Departure report). Every form of the call (Arrival, in-port
+  noons, Departure) takes its port in this order:
+  0. **The port a form of the call was already SENT with** — locked after each
+     live send in `state/<vessel>.port_calls.json` (`"sent"`). What was sent stays
+     the call's port, even if the vessel later edits the Arrival's PortTo.
+  1. The Arrival's PortTo (or PortUnlocode) matched against the master, carried
+     forward to the noons and the Departure.
+  2. **Position fallback:** the closest master port **within 3 nm** of, in order:
+     the call's all-fast event (first `Arrival` row), then its in-port noons
+     (NoonPort / NoonRiver / NoonStoppage; first one within 3 nm decides), then —
+     only once the call is finished — its unberthing event (last `Departure` row).
+     Decided ONCE per call and cached (real runs only). The Arrival / Departure
+     REPORT positions (2-10 nm out) are never used. While no position decides it,
+     the Arrival is held and goes out with the first in-port report that does.
+  3. Otherwise the form is **HELD** (`port … is not in the ports master`), nothing
+     is sent, and after `hold_days` it turns STUCK and alerts the analyst. Every
+     `poll` lists these calls in `output/ports_to_add_<date>.csv` (one row per
+     place: master-format Lat/Long, reported names, nearest master ports, held
+     forms, suggested action). Fix: add the port to the master, then run with
+     `--fetch-ports` — the held forms send on that run.
+  - `python -m geoforms ports --seed-locks [--vessel all] [--write]` (one-off, done
+    2026-10-23): locks calls whose forms were sent before locks existed and still
+    have unsent forms, to the port of their earliest sent form (read from
+    `output/<vessel>/json/`). Preview unless `--write`.
   - `python -m geoforms ports --refresh` re-pulls the WHOLE live `Ports` table
     (IsDeleted = 0) and REPLACES `state/ports_cache.json` (old file → `.bak`); it
     fails loudly and leaves the cache untouched if the DB can't be read. The cache

@@ -1,24 +1,33 @@
-"""Port-call fallback for a port that is not in the ports master.
-
-A form's port is first matched by the source UNLOCODE / name (ports.match). When
-that fails, the port comes from the vessel's POSITION, decided ONCE per port call
-and reused by every report of the call:
+"""The port of a port call: one port for every form of the call.
 
   call = the Arrival report (EndOfSeaPassage) + every row after it up to and
          including the Departure report (BeginOfSeaPassage).
 
-  1. A port already decided for this call (cached) -> use it.
-  2. Otherwise the closest ports-master port within MAX_DISTANCE_NM of, in order:
+Order, for the Arrival, the in-port noons and the Departure alike:
+
+  0. A port a form of this call was already SENT with (CallPortCache.lock, set
+     after each live send) -> use it, whatever the source says now: the vessel
+     may edit the Arrival's PortTo later, but what was sent stays the call's port.
+  1. The source UNLOCODE / name (ports.match): the Arrival's PortTo, carried
+     forward to the noons and Departure (formobject._current_port_code).
+  When that fails, the port comes from the vessel's POSITION, decided ONCE per
+  port call and reused by every report of the call (resolve_by_position):
+
+  a. A port already decided for this call (cached) -> use it.
+  b. Otherwise the closest ports-master port within MAX_DISTANCE_NM of, in order:
        a. the call's all-fast event (the first 'Arrival' row = alongside / moored),
        b. the call's in-port noons (NoonPort / NoonRiver / NoonStoppage), in time
           order - the first one within the limit decides,
        c. the call's unberthing event (the last 'Departure' row) - only once the
           call is finished (its Departure report is in the data) and a + b failed.
      The first hit is cached for the call.
-  3. Nothing within the limit -> the report is HELD. While the call is still open
+  c. Nothing within the limit -> the report is HELD. While the call is still open
      a later in-port report may decide it (a held Arrival then goes out with it);
      once the call is finished the port must be added to the master
-     (then `poll --fetch-ports`).
+     (then `poll --fetch-ports`). Every such call is recorded for the run
+     (CallPortCache.unresolved: reported name, the position a master port must
+     cover, nearest master ports, held forms) and `poll` lists them in
+     output/ports_to_add_<date>.csv (portcheck.write_ports_to_add).
 
 Arrival / Departure REPORT positions are not used: they are taken 2-10 nm out at
 the approach / departure point and point at the wrong port (tested on 2026 data).
@@ -26,7 +35,9 @@ Beyond ~3 nm the closest master entry is usually a neighbouring FPSO, terminal o
 anchorage, hence the limit.
 
 The cache lives in state/<vessel>.port_calls.json, keyed by the Arrival report's
-EventId, and is written only on real (non dry-run) runs.
+EventId, and is written only on real (non dry-run) runs. Entries with "sent" are
+locks (step 0); calls sent before locks existed are seeded once from the sent
+forms' JSON (`ports --seed-locks`, seed_locks).
 """
 from __future__ import annotations
 
@@ -37,12 +48,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import transforms as T
-from .classification import NOON_TYPES, ORIGINAL_EVENT_TYPE
+from .classification import ORIGINAL_EVENT_TYPE, is_report
+from .ports import distance_nm
 from .state import STATE_DIR
 
 MAX_DISTANCE_NM = 3.0
 ARRIVAL_REPORT, DEPARTURE_REPORT = "EndOfSeaPassage", "BeginOfSeaPassage"
 ALL_FAST_EVENT, UNBERTH_EVENT = "Arrival", "Departure"
+IN_PORT_NOONS = ("NoonPort", "NoonRiver", "NoonStoppage")
 
 
 class CallPortCache:
@@ -54,6 +67,9 @@ class CallPortCache:
                      if vessel_key else None)
         self.persist = bool(persist and self.path)
         self.calls: dict[str, dict] = {}
+        # calls no master port could be found for, this run only (never persisted):
+        # what must be added to the master — see unresolved_entry
+        self.unresolved: dict[str, dict] = {}
         if self.path and self.path.exists():
             try:
                 self.calls = json.loads(self.path.read_text(encoding="utf-8")) or {}
@@ -62,6 +78,17 @@ class CallPortCache:
 
     def get(self, key: str) -> dict | None:
         return self.calls.get(key)
+
+    def lock(self, key: str, port: str, form: str) -> None:
+        """Record the port a form of call `key` was SENT with — from then on every
+        form of the call carries it (step 0). The first send wins."""
+        entry = dict(self.calls.get(key) or {})
+        if entry.get("sent"):
+            return
+        entry.setdefault("from", "name/code match")
+        entry.update(port=port, sent=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                     sent_form=form)
+        self.put(key, entry)
 
     def put(self, key: str, entry: dict) -> None:
         self.calls[key] = entry
@@ -122,6 +149,23 @@ def find_call(row: dict, rows: list[dict]) -> list[dict] | None:
     return rows[start:end]
 
 
+def _key(call: list[dict]) -> str:
+    return str(call[0].get("EventId") or call[0].get("Id"))
+
+
+def call_key(row: dict, rows: list[dict]) -> str | None:
+    """The cache key of the port call `row` belongs to, or None outside a call."""
+    call = find_call(row, rows)
+    return _key(call) if call else None
+
+
+def sent_port(row: dict, rows: list[dict], cache: CallPortCache) -> str | None:
+    """Step 0: the port a form of this row's call was already sent with."""
+    key = call_key(row, rows)
+    hit = cache.get(key) if key else None
+    return hit["port"] if hit and hit.get("sent") else None
+
+
 def _position(r: dict) -> tuple[float, float] | None:
     """Row position in decimal degrees (logabstractentries stores radians)."""
     try:
@@ -140,7 +184,7 @@ def _candidates(call: list[dict]) -> list[tuple[str, dict]]:
     if all_fast:
         out.append(("all-fast event", all_fast))
     out += [("in-port noon", r) for r in call
-            if r.get("EventType") in NOON_TYPES and _etype(r) != ALL_FAST_EVENT and _position(r)]
+            if r.get("EventType") in IN_PORT_NOONS and _etype(r) != ALL_FAST_EVENT and _position(r)]
     finished = call[-1].get("EventType") == DEPARTURE_REPORT
     unberth = [r for r in call if _etype(r) == UNBERTH_EVENT and _position(r)]
     if finished and unberth:
@@ -148,14 +192,40 @@ def _candidates(call: list[dict]) -> list[tuple[str, dict]]:
     return out
 
 
+def _time(r: dict) -> str:
+    return str(r.get("UniversalTimeCoordinated") or r.get("LocalTime") or "")[:16]
+
+
+def unresolved_entry(call: list[dict], resolver, code: str = "", name: str = "") -> dict:
+    """What the master needs for a call no master port is within reach of: the
+    reported port, and the position the fallback tries FIRST (all-fast, else the
+    first in-port noon, else unberthing) — a master port within MAX_DISTANCE_NM of
+    it resolves the call. `spread_nm` = how far the call's other candidate
+    positions lie from it (a drifting stoppage: no single position covers it)."""
+    pos = [_position(r) for _, r in _candidates(call)]
+    ref = pos[0] if pos else None
+    return {
+        "code": (code or "").strip().upper(), "name": (name or "").strip().upper(),
+        "arrival": _time(call[0]),
+        "departure": _time(call[-1]) if call[-1].get("EventType") == DEPARTURE_REPORT else "",
+        "position": ref,
+        "position_from": _candidates(call)[0][0] if pos else "",
+        "spread_nm": round(max(distance_nm(*ref, *p) for p in pos), 1) if ref else None,
+        "nearest": [(n, round(d, 1)) for n, d in resolver.closest(*ref)] if ref else [],
+        "held": [],
+    }
+
+
 def resolve_by_position(row: dict, rows: list[dict], resolver, cache: CallPortCache,
-                        why: str, max_nm: float = MAX_DISTANCE_NM) -> tuple[str | None, str]:
+                        why: str, max_nm: float = MAX_DISTANCE_NM,
+                        code: str = "", name: str = "") -> tuple[str | None, str]:
     """(MASTER NAME, "") from the call's cached/decided port, or (None, hold reason).
-    `why` is the name/code match failure, kept in the hold reason."""
+    `why` is the name/code match failure, kept in the hold reason; `code` / `name`
+    are the reported port, recorded in cache.unresolved when nothing resolves."""
     call = find_call(row, rows)
     if not call:
         return None, why
-    key = str(call[0].get("EventId") or call[0].get("Id"))
+    key = _key(call)
     hit = cache.get(key)
     if hit:
         return hit["port"], ""
@@ -163,22 +233,60 @@ def resolve_by_position(row: dict, rows: list[dict], resolver, cache: CallPortCa
         return None, f"{why} (ports master cache has no positions - run ports --refresh)"
     closest: float | None = None
     for label, r in _candidates(call):
-        name, dist = resolver.nearest(*_position(r), max_nm)
-        if name:
+        port, dist = resolver.nearest(*_position(r), max_nm)
+        if port:
             cache.put(key, {
-                "port": name, "distance_nm": round(dist, 2), "from": label,
+                "port": port, "distance_nm": round(dist, 2), "from": label,
                 "event_id": str(r.get("EventId") or r.get("Id")),
                 "at": str(r.get("UniversalTimeCoordinated") or r.get("LocalTime")),
                 "arrival": str(call[0].get("UniversalTimeCoordinated") or call[0].get("LocalTime")),
                 "source_port": why,
                 "decided": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             })
-            return name, ""
+            return port, ""
         if dist is not None and (closest is None or dist < closest):
             closest = dist
-    near = f"; closest master port {closest:.1f} nm" if closest is not None else ""
+    if key not in cache.unresolved:
+        cache.unresolved[key] = unresolved_entry(call, resolver, code, name)
+    entry = cache.unresolved[key]
+    form = f"{row.get('EventType')} {str(row.get('LocalTime'))[:16]}"
+    if form not in entry["held"]:
+        entry["held"].append(form)
+    near =f"; closest master port {closest:.1f} nm" if closest is not None else ""
     if call[-1].get("EventType") == DEPARTURE_REPORT:
         return None, (f"{why}; no master port within {max_nm:g} nm of the call's all-fast, "
                       f"in-port noon or unberthing positions{near}")
     return None, (f"{why}; no master port within {max_nm:g} nm of the call's positions yet{near} "
                   f"- waiting for the all-fast event / next in-port noon")
+
+
+def seed_locks(rows: list[dict], sent_ids: set[str], form_port, cache: CallPortCache) -> list[dict]:
+    """One-off: lock the calls whose forms were sent before locks existed. For
+    each call in `rows` (time-sorted) without a lock that still has an UNSENT
+    report (a fully sent call has nothing left to lock), the port of its EARLIEST
+    sent form, read by `form_port(row)` (the sent form's JSON; None when not on
+    disk), becomes the lock. Returns one line per call looked at."""
+    out = []
+    for r in rows:
+        if r.get("EventType") != ARRIVAL_REPORT:
+            continue
+        call = find_call(r, rows)
+        key = _key(call)
+        if (cache.get(key) or {}).get("sent"):
+            continue
+        reports = [x for x in call if is_report(x.get("EventType", ""))]
+        if all(str(x.get("Id")) in sent_ids for x in reports):
+            continue
+        sent = [(x, form_port(x)) for x in reports if str(x.get("Id")) in sent_ids]
+        ports = [(x, p) for x, p in sent if p]
+        line = {"call": key, "arrival": _time(call[0]), "sent_forms": len(sent),
+                "unsent": [f"{x.get('EventType')} {str(x.get('LocalTime'))[:16]}" for x in reports
+                           if str(x.get("Id")) not in sent_ids],
+                "ports": sorted({p for _, p in ports}), "port": None}
+        if ports:
+            x, port = ports[0]
+            cache.lock(key, port, f"{x.get('EventType')} {str(x.get('LocalTime'))[:16]}")
+            line["port"] = port
+        if sent:
+            out.append(line)
+    return out

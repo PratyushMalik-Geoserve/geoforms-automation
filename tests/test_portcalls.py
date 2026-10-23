@@ -6,8 +6,9 @@ import math
 
 import pytest
 
-from geoforms.portcalls import CallPortCache, find_call, resolve_by_position
-from geoforms.ports import PortResolver, distance_nm, parse_dm
+from geoforms.portcalls import CallPortCache, find_call, resolve_by_position, seed_locks, sent_port
+from geoforms.portcheck import add_action, group_ports_to_add, write_ports_to_add
+from geoforms.ports import PortResolver, distance_nm, format_dm, parse_dm
 
 V3 = {"format": 3, "refreshed": "2026-10-19T00:00:00+00:00", "rows": 4,
       "by_code": {"BRSSO": ["SAO SEBASTIAO"]}, "names": ["SAO SEBASTIAO", "FPSO P-70", "CARIOCA (FPSO)",
@@ -133,3 +134,97 @@ def test_old_cache_without_positions_holds_with_a_refresh_hint(tmp_path):
     p.write_text(json.dumps({**V3, "format": 2, "positions": None}), encoding="utf-8")
     port, why = _resolve(_call(_row(3, "Arrival", "2026-10-08 20:00", AT_P70)), 1, PortResolver(cache_path=p))
     assert port is None and "ports --refresh" in why
+
+
+def test_format_dm_round_trips_through_parse_dm():
+    assert format_dm(27.75, True) == "27 45' N" and format_dm(-96.35, False) == "96 21' W"
+    assert format_dm(-24.9999, True) == "25 00' S"                           # minute roll-over
+    assert parse_dm(format_dm(-42.4667, False)) == pytest.approx(-42.4667, abs=1 / 60)
+
+
+def test_unresolved_call_records_what_the_master_needs(resolver):
+    rows = _call(_row(3, "Arrival", "2026-10-08 20:00", FAR), _row(4, "NoonPort", "2026-10-09 12:00", FAR))
+    cache = CallPortCache()
+    for i in (1, 4, 4):                                                      # arrival + departure (twice)
+        resolve_by_position(rows[i], rows, resolver, cache, WHY, code="FPSO X (STS)", name=None)
+    e = cache.unresolved["2"]
+    assert e["position"] == pytest.approx(FAR) and e["position_from"] == "all-fast event"
+    assert e["code"] == "FPSO X (STS)" and e["departure"] and e["spread_nm"] == 0
+    assert e["held"] == ["EndOfSeaPassage 2026-10-08 17:30", "BeginOfSeaPassage 2026-10-10 11:30"]
+    assert e["nearest"][0][0] == "FPSO P-70" and len(e["nearest"]) == 3      # one entry per name
+    assert not CallPortCache().unresolved                                    # resolved calls: nothing
+
+
+def _entry(vessel, arrival, pos, name, spread=0.0, departure="2026-10-10 11:30", src="all-fast event"):
+    return {"vessel": vessel, "call": arrival, "code": name, "name": "", "arrival": arrival,
+            "departure": departure, "position": pos, "position_from": src,
+            "spread_nm": spread, "nearest": [("CORPUS CHRISTI LZ", 5.1)], "held": [f"NoonPort {arrival}"]}
+
+
+def test_sts_calls_at_one_spot_are_one_port_to_add_by_position(tmp_path):
+    entries = [_entry("eagle_halifax", "2026-10-07", (27.75, -96.35), "MARAN ATALANTA (STS)"),
+               # an approach noon 5 nm off: the all-fast position still decides
+               _entry("eagle_halifax", "2026-10-13", (27.75, -96.35), "HAKUSAN (STS)", spread=5.0),
+               _entry("eagle_hamilton", "2026-10-03", (34.11, -126.01), "EEZ (UNSPECIFIED)", spread=214.0,
+                      src="in-port noon")]
+    groups = group_ports_to_add(entries)
+    assert [len(g) for g in groups] == [1, 2]                                # sorted by arrival
+    sts = add_action(groups[1])
+    assert "add a port at 27 45' N, 96 21' W" in sts and "2 different names" in sts
+    assert "CORPUS CHRISTI LZ (5.1 nm away)" in sts
+    assert "by name" in add_action(groups[0]) and "'EEZ (UNSPECIFIED)'" in add_action(groups[0])
+    path, _ = write_ports_to_add(entries, tmp_path)
+    text = path.read_text(encoding="utf-8-sig")
+    assert path.name.startswith("ports_to_add_") and "27 45' N" in text and "HAKUSAN (STS)" in text
+
+
+def test_open_call_is_flagged_as_possibly_resolving_later():
+    assert "still open" in add_action([_entry("v", "2026-10-07", (27.75, -96.35), "X", departure="")])
+
+
+def test_a_sent_port_locks_the_call_whatever_the_source_says_later(tmp_path, resolver):
+    rows = _call(_row(3, "Arrival", "2026-10-08 20:00", FAR), _row(4, "NoonPort", "2026-10-09 12:00", FAR))
+    cache = CallPortCache("eagle_hamilton", persist=True, state_dir=tmp_path)
+    assert sent_port(rows[3], rows, cache) is None                          # nothing sent yet
+    cache.lock("2", "VALDEZ", "EndOfSeaPassage 2026-10-08 17:30")
+    cache.lock("2", "OTHER", "NoonPort 2026-10-09 12:00")                   # first send wins
+    later = CallPortCache("eagle_hamilton", persist=True, state_dir=tmp_path)
+    assert sent_port(rows[4], rows, later) == "VALDEZ"                      # departure, next run
+    assert sent_port(rows[0], rows, later) is None                          # at sea: no call
+    assert _resolve(rows, 4, resolver, later) == ("VALDEZ", "")
+    assert later.get("2")["from"] == "name/code match" and later.get("2")["sent_form"].startswith("EndOf")
+
+
+def test_lock_keeps_how_a_position_decided_port_was_found(resolver):
+    rows = _call(_row(3, "Arrival", "2026-10-08 20:00", AT_P70))
+    cache = CallPortCache()
+    _resolve(rows, 1, resolver, cache)
+    cache.lock("2", "FPSO P-70", "EndOfSeaPassage 2026-10-08 17:30")
+    assert cache.get("2")["from"] == "all-fast event" and cache.get("2")["sent"]
+
+
+def test_seed_locks_takes_the_earliest_sent_form_of_each_call():
+    rows = _call(_row(3, "Arrival", "2026-10-08 20:00", FAR), _row(4, "NoonPort", "2026-10-09 12:00", FAR))
+    sent_ports = {"2": "VALDEZ", "4": "EEZ (UNSPECIFIED)"}
+    cache = CallPortCache()
+    lines = seed_locks(rows, {"2", "4"}, lambda r: sent_ports.get(r["Id"]), cache)
+    assert cache.get("2")["port"] == "VALDEZ" and lines[0]["ports"] == ["EEZ (UNSPECIFIED)", "VALDEZ"]
+    assert lines[0]["unsent"] == ["BeginOfSeaPassage 2026-10-10 11:30"]
+    assert seed_locks(rows, {"2", "4"}, lambda r: "X", cache) == []          # already locked
+    done = CallPortCache()
+    assert seed_locks(rows, {"2", "4", "9"}, lambda r: "X", done) == [] and not done.calls  # all sent
+    none = CallPortCache()
+    assert seed_locks(rows, {"2"}, lambda r: None, none)[0]["port"] is None  # no JSON on disk
+    assert not none.calls and seed_locks(rows, set(), lambda r: "X", none) == []
+
+
+def test_a_noon_at_sea_inside_a_call_is_not_a_port_position(resolver):
+    rows = _call(_row(4, "NoonSea", "2026-10-09 12:00", AT_P70), departed=False)
+    assert _resolve(rows, 1, resolver)[0] is None
+
+
+def test_unresolved_call_keeps_the_reported_port_name(resolver):
+    rows = _call(_row(3, "Arrival", "2026-10-08 20:00", FAR))
+    cache = CallPortCache()
+    resolve_by_position(rows[1], rows, resolver, cache, WHY, code="", name="Maran Atalanta (STS)")
+    assert cache.unresolved["2"]["name"] == "MARAN ATALANTA (STS)"

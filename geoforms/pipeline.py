@@ -45,6 +45,7 @@ class RunResult:
     warnings: list[str] = field(default_factory=list)
     held: bool = False      # complete-or-hold: waiting for late data (not an error)
     stuck: bool = False     # incomplete past the hold window — needs an analyst
+    port_call: tuple[str, str] | None = None   # (call key, port) to lock once sent
 
 
 def run_report(
@@ -93,9 +94,13 @@ def run_report(
 
     # 4-8. build + deliver
     stem = f"{report}_{tgt}"
-    return _deliver(vessel, settings, report, sel.row, store, spec, mapping,
-                    dry_run, stem=stem, message=sel.reason,
-                    source_rows=_window_rows(store, sel.row))
+    res = _deliver(vessel, settings, report, sel.row, store, spec, mapping,
+                   dry_run, stem=stem, message=sel.reason,
+                   source_rows=_window_rows(store, sel.row))
+    if res.sent and res.port_call:
+        store.port_calls.lock(*res.port_call,
+                              form=f"{sel.row.get('EventType')} {str(sel.row.get('LocalTime'))[:16]}")
+    return res
 
 
 def _assert_single_vessel(store: Datastore, vessel: VesselConfig) -> None:
@@ -356,7 +361,8 @@ def _deliver(vessel, settings, report, report_row, store, spec, mapping, dry_run
 
     result = RunResult(ok=True, vessel=vessel.key, report=report, target=stem,
                        message=message, recipient=recipient, subject=subject, code=code,
-                       verify_notes=build.verify_notes, warnings=build.warnings)
+                       verify_notes=build.verify_notes, warnings=build.warnings,
+                       port_call=build.port_call)
 
     # Each artifact type goes in its own per-vessel subfolder:
     # output/<vessel>/{eml,code,json,source}/
@@ -417,6 +423,42 @@ def _deliver(vessel, settings, report, report_row, store, spec, mapping, dry_run
         # dry run: the source CSV is already written; record the intended copy.
         result.artifacts["source_copy_to"] = f"{source_copy_to} (dry-run: not sent)"
     return result
+
+
+def report_stem(r: dict) -> str:
+    """Artifact name of a polled report's form (output/<vessel>/<kind>/<stem>.*)."""
+    from . import classification as C
+    rkey = C.report_key(r.get("EventType", "")) or "noon"
+    lt = str(r.get("LocalTime", ""))[:16].replace(":", "").replace(" ", "T")
+    return f"{rkey}_{lt}_{r.get('EventType', '')}"
+
+
+def seed_port_call_locks(vessel_key: str, settings: Settings | None = None,
+                         write: bool = False) -> list[dict]:
+    """One-off (`ports --seed-locks`): lock each port call in the vessel's current
+    data whose forms were sent before locks existed, to the port on its EARLIEST
+    sent form (output/<vessel>/json/<stem>.json) — portcalls step 0. Writes
+    state/<vessel>.port_calls.json only with write=True. No fetch, no DB, no send."""
+    from .portcalls import seed_locks
+    from .state import load_state
+
+    settings = settings or load_settings()
+    vessel = load_vessel(vessel_key)
+    store = Datastore.load(settings.path("data_dir") / vessel.key)
+    _assert_single_vessel(store, vessel)
+    rows = sorted(store.rows("logabstractentries"),
+                  key=lambda r: (str(r.get("LocalTime", "")), str(r.get("SortNumber", ""))))
+    json_dir = settings.path("output_dir") / vessel.key / "json"
+
+    def form_port(r: dict) -> str | None:
+        try:
+            fo = json.loads((json_dir / f"{report_stem(r)}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return str(fo.get("port") or "").strip() or None
+
+    cache = CallPortCache(vessel.key, persist=write)
+    return seed_locks(rows, set(load_state(vessel_key).sent_ids), form_port, cache)
 
 
 def poll_fetch_window(settings: Settings, since: str | None, until: str | None,
@@ -576,8 +618,7 @@ def run_new_reports(
     for i, r in enumerate(candidates):
         processed = i + 1
         rkey = C.report_key(r.get("EventType", "")) or "noon"
-        lt = str(r.get("LocalTime", ""))[:16].replace(":", "").replace(" ", "T")
-        stem = f"{rkey}_{lt}_{r.get('EventType','')}"
+        stem = report_stem(r)
         complete, reason = report_completeness(r, timeline) if complete_gate else (True, "")
         age = (today - localdate(r)).days
         if complete:
@@ -611,6 +652,10 @@ def run_new_reports(
                     # INCREMENTAL: record each send the moment it succeeds, so a later
                     # crash/kill never loses it and never re-sends it next run.
                     st.sent_ids.append(str(r.get("Id")))
+                    if res.port_call:
+                        # what was sent stays the call's port (portcalls step 0)
+                        store.port_calls.lock(*res.port_call,
+                                              form=f"{r.get('EventType')} {str(r.get('LocalTime'))[:16]}")
                     st.last_report = r
                     st.last_reporting_time = max(st.last_reporting_time or "", rt(r))
                     save_state(vessel_key, st)
@@ -741,6 +786,9 @@ def run_new_reports(
             totals[k] = totals.get(k, 0) + cnt[k]
         totals["remaining"] = totals.get("remaining", 0) + remaining
         totals["vessels"] = totals.get("vessels", 0) + 1
+        # port calls no master port is within reach of -> the run's ports-to-add list
+        totals.setdefault("ports_to_add", []).extend(
+            {"vessel": vessel.key, "call": k, **e} for k, e in store.port_calls.unresolved.items())
         if aborted:
             totals["aborted_vessels"] = totals.get("aborted_vessels", 0) + 1
     return results

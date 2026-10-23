@@ -62,6 +62,14 @@ def parse_dm(value) -> float | None:
     return -deg if m.group(4) in "SW" else deg
 
 
+def format_dm(value: float, is_lat: bool) -> str:
+    """Signed decimal degrees -> the master's Latitude/Longitude text, whole minutes
+    ("27 45' N", "96 21' W") — what to type when adding a port; parse_dm reads it back."""
+    hemi = ("N" if value >= 0 else "S") if is_lat else ("E" if value >= 0 else "W")
+    deg, mins = divmod(round(abs(value) * 60), 60)
+    return f"{deg:02d} {mins:02d}' {hemi}"
+
+
 def distance_nm(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     """Great-circle distance in nautical miles between two points in degrees."""
     p1, p2 = math.radians(lat1), math.radians(lat2)
@@ -242,6 +250,16 @@ class PortResolver:
         if best_d is None or best_d > max_nm:
             return None, best_d
         return best, best_d
+
+    def closest(self, lat: float, lon: float, n: int = 3) -> list[tuple[str, float]]:
+        """The `n` closest master ports to (lat, lon), any distance: [(NAME, nm), ...]
+        (one entry per name) — the hint shown for a port that must be added."""
+        best: dict[str, float] = {}
+        for name, plat, plon in self.positions:
+            d = distance_nm(lat, lon, plat, plon)
+            if d < best.get(name, math.inf):
+                best[name] = d
+        return sorted(best.items(), key=lambda kv: kv[1])[:n]
 
     def resolve(self, unlocode: str | None, fallback: str | None = None) -> str | None:
         """Lenient lookup (legacy): the master name for a code, else the fallback

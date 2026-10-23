@@ -6,6 +6,11 @@ the strict master match (`PortResolver.match`).
 
 `--history` also scans the archived fetches (data/<vessel>/_archive/), not just the
 current window. Writes output/ports_missing_<date>.csv and prints a summary.
+
+That list includes ports the position fallback (portcalls.py) already resolves.
+The ones that really block forms — no master port within 3 nm of the call either —
+are written by every `poll` to output/ports_to_add_<date>.csv, one row per place
+(write_ports_to_add); `poll --dry-run` without --fetch rebuilds it offline.
 """
 from __future__ import annotations
 
@@ -23,7 +28,8 @@ from .config import load_vessel
 from .datastore import _clean
 from .eventdata import parse_event_report_data
 from .formobject import _current_port_code
-from .ports import _UNLOCODE, PortResolver, get_resolver
+from .portcalls import MAX_DISTANCE_NM
+from .ports import _UNLOCODE, PortResolver, distance_nm, format_dm, get_resolver, is_unlocode
 
 
 @dataclass
@@ -203,3 +209,105 @@ def write_report(missing: list[MissingPort], path: Path, resolver: PortResolver)
 
 def default_report_path(output_dir: Path) -> Path:
     return output_dir / f"ports_missing_{date.today().isoformat()}.csv"
+
+
+# --------------------------------------------------------------------------- #
+# Port calls the position fallback could not resolve (portcalls.py): every form of
+# the call is HELD and the only fix is a ports-master entry. `poll` collects them
+# (CallPortCache.unresolved) and lists one row per PLACE in
+# output/ports_to_add_<date>.csv, so the analyst sees exactly what to add.
+# --------------------------------------------------------------------------- #
+SAME_PLACE_HINT_NM = 10.0    # nearest master port this close may be the same place, mis-positioned
+
+
+def _reported(e: dict) -> str:
+    return e.get("name") or e.get("code") or ""
+
+
+def group_ports_to_add(entries: list[dict], max_nm: float = MAX_DISTANCE_NM) -> list[list[dict]]:
+    """Unresolved calls grouped by place: a call whose position is within `max_nm`
+    of a group's first call is the same port to add (an STS spot is reported under
+    each partner vessel's name). Calls with no position group by reported name."""
+    groups: list[list[dict]] = []
+    for e in sorted(entries, key=lambda e: e["arrival"]):
+        for g in groups:
+            head = g[0]
+            same = (distance_nm(*e["position"], *head["position"]) <= max_nm
+                    if e["position"] and head["position"]
+                    else not e["position"] and not head["position"] and _reported(e) == _reported(head))
+            if same:
+                g.append(e)
+                break
+        else:
+            groups.append([e])
+    return groups
+
+
+def add_action(group: list[dict], max_nm: float = MAX_DISTANCE_NM) -> str:
+    """What to add to the ports master so every call in `group` resolves."""
+    names = sorted({_reported(e) for e in group} - {""})
+    named = " / ".join(f"'{n}'" for n in names)
+    pos = group[0]["position"]
+    # a port at the all-fast position always resolves its call (tried first);
+    # movement only matters for calls without one (anchorage / stoppage)
+    drift = max((e["spread_nm"] or 0 for e in group if e["position_from"] != "all-fast event"),
+                default=0)
+    if not pos:
+        act = (f"add port {named} by name (the call has no all-fast or in-port position)" if names
+               else "no port name and no in-port position in the data - check the vessel's reports")
+    elif drift > max_nm:
+        act = (f"the vessel moved {drift:g} nm during the call (drifting / stoppage), so no single "
+               f"position covers it - add {named or 'the reported port'} by name")
+    else:
+        act = f"add a port at {format_dm(pos[0], True)}, {format_dm(pos[1], False)}"
+        if len(names) > 1:
+            act += (f" - reported under {len(names)} different names (e.g. STS partner vessels), "
+                    f"so add it by position, not by name")
+        elif names:
+            act += f" (reported as '{names[0]}')"
+        near = group[0]["nearest"][0] if group[0]["nearest"] else None
+        if near and near[1] <= SAME_PLACE_HINT_NM:
+            act += f"; or, if it is {near[0]} ({near[1]:g} nm away), correct that port's Latitude/Longitude"
+    if all(not e["departure"] for e in group):
+        act += " [call still open - a later in-port noon may still resolve it]"
+    return act
+
+
+def write_ports_to_add(entries: list[dict], output_dir: Path) -> tuple[Path, list[list[dict]]]:
+    groups = group_ports_to_add(entries)
+    path = output_dir / f"ports_to_add_{date.today().isoformat()}.csv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8-sig", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["Location", "Action in ports master", "Latitude (master format)",
+                    "Longitude (master format)", "Latitude", "Longitude", "Position from",
+                    "Reported port name(s)", "Reported UNLOCODE(s)", "Vessels",
+                    "Port calls (UTC arrival -> departure)", "Forms held", "Held forms",
+                    "Movement during call (nm)", "Nearest master ports"])
+        for i, g in enumerate(groups, 1):
+            pos = g[0]["position"]
+            w.writerow([
+                i, add_action(g),
+                format_dm(pos[0], True) if pos else "", format_dm(pos[1], False) if pos else "",
+                f"{pos[0]:.4f}" if pos else "", f"{pos[1]:.4f}" if pos else "", g[0]["position_from"],
+                " | ".join(sorted({_reported(e) for e in g} - {""})),
+                " | ".join(sorted({e["code"] for e in g if is_unlocode(e["code"])})),
+                ", ".join(sorted({e["vessel"] for e in g})),
+                " | ".join(f"{e['vessel']} {e['arrival']} -> {e['departure'] or 'open'}" for e in g),
+                sum(len(e["held"]) for e in g),
+                " | ".join(f"{e['vessel']} {h}" for e in g for h in e["held"]),
+                max(e["spread_nm"] or 0 for e in g) if pos else "",
+                " | ".join(f"{n} {d:g} nm" for n, d in g[0]["nearest"]),
+            ])
+    return path, groups
+
+
+def print_ports_to_add(path: Path, groups: list[list[dict]]) -> None:
+    forms = sum(len(e["held"]) for g in groups for e in g)
+    print(f"\n PORTS TO ADD TO THE MASTER: {len(groups)} location(s), {forms} form(s) held "
+          f"-> {path}")
+    for i, g in enumerate(groups, 1):
+        vessels = ", ".join(sorted({e["vessel"] for e in g}))
+        print(f"   [{i}] {vessels}: {len(g)} call(s), {sum(len(e['held']) for e in g)} form(s); "
+              f"reported: {' | '.join(sorted({_reported(e) for e in g} - {''})) or '-'}")
+        print(f"       -> {add_action(g)}", flush=True)

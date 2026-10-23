@@ -133,6 +133,9 @@ def cmd_poll(args) -> int:
                 raise
             failures += 1
     print_grand_total(totals, bool(dry_run))
+    if totals.get("ports_to_add"):
+        from .portcheck import print_ports_to_add, write_ports_to_add
+        print_ports_to_add(*write_ports_to_add(totals["ports_to_add"], settings.path("output_dir")))
     return 1 if failures else 0
 
 
@@ -180,8 +183,8 @@ def cmd_fetch(args) -> int:
 def cmd_ports(args) -> int:
     from .ports import PortsDBError, get_resolver
 
-    if not (args.refresh or args.missing):
-        print("Nothing to do: pass --refresh and/or --missing.")
+    if not (args.refresh or args.missing or args.seed_locks):
+        print("Nothing to do: pass --refresh, --missing and/or --seed-locks.")
         return 1
     res = get_resolver()
     if args.refresh:
@@ -209,6 +212,18 @@ def cmd_ports(args) -> int:
                   f"{(m.name or m.api_name or '(no name in API data)'):38s} "
                   f"{','.join(sorted(v.replace('eagle_', '') for v in m.vessels)):24s} "
                   f"{m.reports:3d}x  -> {action_for(m, res)}")
+    if args.seed_locks:
+        from .pipeline import seed_port_call_locks
+
+        print(f"[ports] seed port-call locks from the sent forms "
+              f"({'WRITING state' if args.write else 'preview - pass --write to save'})")
+        for vkey in _vessels_for(args.vessel):
+            for c in seed_port_call_locks(vkey, write=args.write):
+                port = c["port"] or "NOT LOCKED - no sent form JSON in output/"
+                clash = f"  [sent forms disagree: {' | '.join(c['ports'])}]" if len(c["ports"]) > 1 else ""
+                print(f"  {vkey:16} call {c['call']} (arrival {c['arrival']}): "
+                      f"{c['sent_forms']} sent form(s) -> {port}{clash}; "
+                      f"unsent: {', '.join(c['unsent'])}")
     return 0
 
 
@@ -394,7 +409,12 @@ def build_parser() -> argparse.ArgumentParser:
                     help="re-pull the whole live Ports table from the DB (replaces state/ports_cache.json)")
     pt.add_argument("--missing", action="store_true",
                     help="list ports in the vessels' API data that are not in the ports master")
-    pt.add_argument("--vessel", default="all", help="vessel key, or 'all' (with --missing)")
+    pt.add_argument("--vessel", default="all", help="vessel key, or 'all' (with --missing / --seed-locks)")
+    pt.add_argument("--seed-locks", action="store_true",
+                    help="one-off: lock each port call's port to its earliest sent form "
+                         "(preview unless --write)")
+    pt.add_argument("--write", action="store_true",
+                    help="with --seed-locks: save the locks to state/<vessel>.port_calls.json")
     pt.add_argument("--history", action="store_true",
                     help="with --missing: also scan the archived fetches, not just the current window")
     pt.set_defaults(func=cmd_ports)

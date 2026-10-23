@@ -1,0 +1,30 @@
+# ============================================================================
+#  Excel-ingestion vessel: JERA  (standard performance-reporting forms)
+#  The `imo` is matched to the IMO column in an incoming workbook to route the
+#  file to this config.
+# ============================================================================
+
+key: jera
+imo: "9610884"
+vessel_name: Jera
+vessel_code: JERA
+client_name: Sogemm          # the form's clientName; only selects the recipient (general, not ABB)
+
+form_html: "forms/excel_ingestion/GeoPerform-JERA.html"
+
+# Form fuelType options this vessel's form offers (its fuel tables are seeded with
+# exactly these two). Workbook blocks: LSMGO -> LSMGO, VLSFO>80CST -> VLSFO (via
+# mappings/excel/fuel_aliases.yaml). The HSFO and MDO blocks in its workbook are empty.
+fuel_types: ["LSMGO", "VLSFO (>20 CST)"]
+
+# Excel `Form Identifier` -> form id in this vessel's form HTML (<form id="...">).
+# This vessel's workbook uses "Noon" and "Port" instead of "Noon At Sea" /
+# "Noon In Port"; both standard names are kept for future files.
+form_types:
+  Noon At Sea:  NoonReportForm
+  Noon In Port: NoonReportForm
+  Arrival:      ArrivalNoticeForm
+  Departure:    DepartureNoticeForm
+
+# Bunker-sheet rows fill this form id.
+bunker_form_type: BunkerReportForm

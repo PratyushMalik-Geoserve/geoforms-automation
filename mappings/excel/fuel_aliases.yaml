@@ -33,9 +33,10 @@
 - source:     ["LS LFO", "LSLFO", "VLSFO<=20cst", "VLSFO <= 20cst", "VLSFO (<=20 CST)", RMD80, RME180]
   form_types: ["VLSFO (<=20 CST)"]
 
+
 # --- LNG --------------------------------------------------------------------
 # "LNG" is the report fuel-block label in the LNG-carrier workbooks (Al Sene,
-# Shafallah); aliased so it is validated against the form instead of passing
+# Shafallah, Jozef Pilsudski, BW Lesmes); aliased so it is validated against the form instead of passing
 # through as a manual entry.
 - source:     [LNG, "LNG Otto DFSS"]
   form_types: ["LNG"]

@@ -1,0 +1,40 @@
+# ============================================================================
+#  Excel-ingestion vessel: JOZEF PILSUDSKI  (LNG carrier, LNG performance-reporting forms)
+#  The `imo` is matched to the IMO column in an incoming workbook to route the
+#  file to this config.
+# ============================================================================
+
+key: jozef_pilsudski
+imo: "9969376"
+vessel_name: Jozef Pilsudski
+vessel_code: JOPI
+client_name: VitolLNG        # the form's clientName; only selects the recipient (general, not ABB)
+
+form_html: "forms/excel_ingestion/GeoPerform-JOZEF PILSUDSKI.html"
+
+# Form fuelType options this vessel uses (the grades in its workbook's fuel
+# blocks: LNG + MGO). This form offers MGO, not LSMGO, so the workbook's "MGO"
+# block resolves to MGO via mappings/excel/fuel_aliases.yaml.
+fuel_types: ["LNG", "MGO"]
+
+# Excel `Form Identifier` -> form id in this vessel's form HTML (<form id="...">).
+# Add an entry here if this vessel's workbook uses another identifier.
+form_types:
+  Noon At Sea:  NoonReportPerformanceReportingLNGForm
+  Noon In Port: NoonReportPerformanceReportingLNGForm
+  Arrival:      ArrivalNoticePerformanceReportingLNGForm
+  Departure:    DepartureNoticePerformanceReportingLNGForm
+
+# Bunker-sheet rows fill this form id (this build names it BunkeringFormLNGForm;
+# same fields as Al Sene / Shafallah's BunkeringFormForm).
+bunker_form_type: BunkeringFormLNGForm
+
+# Fixed values written on every report (form field -> value); ignored by a form
+# that lacks the field. Select values must be one of the field's form options.
+# Same LNG settings as Al Sene / Shafallah — the workbook has no columns for them.
+# CONFIRM fueloilequivalent: this vessel's own data (Boil Off - FO Equivalent (MT)
+# / Daily Boil Off Gas Generated (m3)) averages ~0.52-0.53, vs 0.492 used fleet-wide.
+constants:
+  fueloilequivalent: "0.492"                # ESTIMATED LNG ONBOARD - Fuel Oil Equivalent Factor
+  modeofoperation: "Boil Off - Gas Mode"    # MODE OF OPERATION
+  typeofboiloff: "NBOG"                     # Type of Boil Off

@@ -33,6 +33,21 @@ _MIN_SEND_INTERVAL_S = float(os.environ.get("GRAPH_SEND_MIN_INTERVAL_S", "2.0"))
 _MAX_BACKOFF_S = float(os.environ.get("GRAPH_SEND_MAX_BACKOFF_S", "120"))
 
 
+def _addresses(addrs: str) -> list[str]:
+    return [a.strip() for a in (addrs or "").replace(";", ",").split(",") if a.strip()]
+
+
+def check_not_blocked(*addr_lists: str) -> None:
+    """Refuse to send to any address in BLOCKED_RECIPIENTS (.env, comma-separated).
+    The hard stop for UAT testing with Prod forms: list the Prod form mailboxes
+    there and nothing reaches them, whatever RECIPIENT_OVERRIDE / the form says.
+    Every e-mail (form, source-data copy, stuck alert) passes through send_mail."""
+    blocked = {a.lower() for a in _addresses(os.environ.get("BLOCKED_RECIPIENTS", ""))}
+    hit = sorted({a for lst in addr_lists for a in _addresses(lst) if a.lower() in blocked})
+    if hit:
+        raise RuntimeError(f"recipient {', '.join(hit)} is in BLOCKED_RECIPIENTS - not sent")
+
+
 @dataclass
 class GraphConfig:
     tenant_id: str
@@ -106,12 +121,10 @@ class GraphMailer:
         """attachments: list of (filename, content_bytes, mime_type)."""
         import base64
 
+        check_not_blocked(to, cc)
+
         def recips(addrs: str):
-            return [
-                {"emailAddress": {"address": a.strip()}}
-                for a in addrs.replace(";", ",").split(",")
-                if a.strip()
-            ]
+            return [{"emailAddress": {"address": a}} for a in _addresses(addrs)]
 
         message = {
             "subject": subject,

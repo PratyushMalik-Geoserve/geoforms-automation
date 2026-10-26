@@ -8,7 +8,8 @@ the strict master match (`PortResolver.match`).
 current window. Writes output/ports_missing_<date>.csv and prints a summary.
 
 That list includes ports the position fallback (portcalls.py) already resolves.
-The ones that really block forms — no master port within 3 nm of the call either —
+The ones that really block forms — no master port within ports.max_distance_nm of
+the call either, and no accepted nearest port —
 are written by every `poll` to output/ports_to_add_<date>.csv, one row per place
 (write_ports_to_add); `poll --dry-run` without --fetch rebuilds it offline.
 """
@@ -18,7 +19,7 @@ import csv
 import re
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -28,8 +29,9 @@ from .config import load_vessel
 from .datastore import _clean
 from .eventdata import parse_event_report_data
 from .formobject import _current_port_code
-from .portcalls import MAX_DISTANCE_NM
-from .ports import _UNLOCODE, PortResolver, distance_nm, format_dm, get_resolver, is_unlocode
+from .portcalls import MAX_DISTANCE_NM, PortDecisions
+from .ports import (_UNLOCODE, PortResolver, distance_nm, format_dm, get_resolver, is_unlocode,
+                    name_key)
 
 
 @dataclass
@@ -300,6 +302,114 @@ def write_ports_to_add(entries: list[dict], output_dir: Path) -> tuple[Path, lis
                 " | ".join(f"{n} {d:g} nm" for n, d in g[0]["nearest"]),
             ])
     return path, groups
+
+
+# --------------------------------------------------------------------------- #
+# Port review: accept / reject the nearest master port per held call, in bulk.
+# `poll` writes output/port_review_<date>.csv (one row per FINISHED call still held
+# for its port); the analyst fills Decision (and optionally Use port) and runs
+# `ports --apply-review <csv>`, which saves config/port_decisions/<vessel>.json.
+# The next poll sends the accepted calls. Open calls are left out: a later in-port
+# noon may still resolve them.
+# --------------------------------------------------------------------------- #
+REVIEW_COLUMNS = ["Vessel", "Call ID", "Arrival (UTC)", "Departure (UTC)", "Reported port",
+                  "Reported UNLOCODE", "Forms held", "Held forms", "Latitude", "Longitude",
+                  "Position from", "Nearest master port", "Distance (nm)",
+                  "Other nearby master ports", "Decision", "Use port", "Note"]
+_ACCEPT, _REJECT = {"accept", "a", "yes", "y"}, {"reject", "r", "no", "n"}
+
+
+def write_port_review(entries: list[dict], output_dir: Path,
+                      decisions_dir: Path | None = None) -> tuple[Path, int]:
+    """One row per finished, still-held call; Decision is pre-filled from any
+    earlier review (a rejected call stays held, so it is listed again)."""
+    rows = [e for e in sorted(entries, key=lambda e: (e["vessel"], e["arrival"])) if e["departure"]]
+    decisions: dict[str, PortDecisions] = {}
+    path = output_dir / f"port_review_{date.today().isoformat()}.csv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8-sig", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(REVIEW_COLUMNS)
+        for e in rows:
+            d = decisions.setdefault(e["vessel"], PortDecisions(e["vessel"], decisions_dir))
+            prev = d.get(e["call"]) or {}
+            pos, near = e["position"], e["nearest"]
+            # the reported port's code field often carries a NAME ("STS, SHADEN")
+            code = e["code"] if is_unlocode(e["code"]) else ""
+            w.writerow([
+                e["vessel"], e["call"], e["arrival"], e["departure"], _reported(e), code,
+                len(e["held"]), " | ".join(e["held"]),
+                format_dm(pos[0], True) if pos else "", format_dm(pos[1], False) if pos else "",
+                e["position_from"],
+                near[0][0] if near else "", f"{near[0][1]:g}" if near else "",
+                " | ".join(f"{n} {dist:g} nm" for n, dist in near[1:]),
+                prev.get("decision", ""), "",
+                "" if near else "no position in the data - add the port to the master by name",
+            ])
+    return path, len(rows)
+
+
+def apply_port_review(path: Path, resolver: PortResolver, decisions_dir: Path | None = None,
+                      vessels: set[str] | None = None) -> tuple[dict[str, Counter], list[str]]:
+    """Read a filled port_review CSV into config/port_decisions/<vessel>.json.
+    Decision: accept / reject (also a/y/yes, r/n/no); blank = no decision (skipped)
+    unless Use port is filled, which means accept with that master port instead of
+    the nearest. All rows are checked first; on any error nothing is written.
+    Returns ({vessel: Counter(accept=, reject=)}, errors)."""
+    with Path(path).open(encoding="utf-8-sig", newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    missing = [c for c in ("Vessel", "Call ID", "Nearest master port", "Decision", "Use port")
+               if rows and c not in rows[0]]
+    if missing:
+        return {}, [f"not a port review CSV - missing column(s): {', '.join(missing)}"]
+    errors: list[str] = []
+    pending: list[tuple[str, str, dict]] = []
+    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    for i, r in enumerate(rows, 2):                    # row 1 = header
+        dec = (r.get("Decision") or "").strip().lower()
+        use = (r.get("Use port") or "").strip()
+        if not dec and not use:
+            continue
+        vessel, call = (r.get("Vessel") or "").strip(), (r.get("Call ID") or "").strip()
+        if not vessel or not call:
+            errors.append(f"row {i}: Vessel / Call ID is blank")
+            continue
+        if vessels is not None and vessel not in vessels:
+            errors.append(f"row {i}: unknown vessel '{vessel}'")
+            continue
+        if dec in _REJECT and not use:
+            entry = {"decision": "reject", "port": (r.get("Nearest master port") or "").strip()}
+        elif dec in _ACCEPT or (use and not dec):
+            want = use or (r.get("Nearest master port") or "").strip()
+            port = resolver.by_key.get(name_key(want))
+            if not want:
+                errors.append(f"row {i}: accept with no Nearest master port - fill Use port")
+                continue
+            if port is None:
+                errors.append(f"row {i}: '{want}' is not a ports-master name")
+                continue
+            entry = {"decision": "accept", "port": port}
+            if not use:
+                entry["distance_nm"] = (r.get("Distance (nm)") or "").strip()
+        else:
+            errors.append(f"row {i}: Decision '{r.get('Decision')}' is not accept / reject"
+                          + (" (Use port means accept)" if use else ""))
+            continue
+        entry.update(reported=(r.get("Reported port") or r.get("Reported UNLOCODE") or "").strip(),
+                     arrival=(r.get("Arrival (UTC)") or "").strip(),
+                     departure=(r.get("Departure (UTC)") or "").strip(),
+                     source=Path(path).name, decided=stamp)
+        pending.append((vessel, call, entry))
+    if errors:
+        return {}, errors
+    counts: dict[str, Counter] = {}
+    stores: dict[str, PortDecisions] = {}
+    for vessel, call, entry in pending:
+        stores.setdefault(vessel, PortDecisions(vessel, decisions_dir)).set(call, entry)
+        counts.setdefault(vessel, Counter())[entry["decision"]] += 1
+    for d in stores.values():
+        d.save()
+    return counts, []
 
 
 def print_ports_to_add(path: Path, groups: list[list[dict]]) -> None:

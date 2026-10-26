@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 
 from .config import list_vessels, load_dotenv, load_settings, load_vessel
 from .pipeline import REPORT_MAPPINGS, print_result, run_report
@@ -134,8 +135,16 @@ def cmd_poll(args) -> int:
             failures += 1
     print_grand_total(totals, bool(dry_run))
     if totals.get("ports_to_add"):
-        from .portcheck import print_ports_to_add, write_ports_to_add
-        print_ports_to_add(*write_ports_to_add(totals["ports_to_add"], settings.path("output_dir")))
+        from .portcheck import print_ports_to_add, write_port_review, write_ports_to_add
+        out = settings.path("output_dir")
+        try:
+            print_ports_to_add(*write_ports_to_add(totals["ports_to_add"], out))
+            path, n = write_port_review(totals["ports_to_add"], out)
+            print(f"\n PORT REVIEW: {n} finished call(s) held for their port -> {path}\n"
+                  f"   fill Decision (accept / reject, or a master name in Use port), then run\n"
+                  f"   python -m geoforms ports --apply-review \"{path}\"", flush=True)
+        except PermissionError as e:
+            print(f"\n[WARN] could not write the ports CSVs (open in Excel?): {e}", flush=True)
     return 1 if failures else 0
 
 
@@ -183,8 +192,8 @@ def cmd_fetch(args) -> int:
 def cmd_ports(args) -> int:
     from .ports import PortsDBError, get_resolver
 
-    if not (args.refresh or args.missing or args.seed_locks):
-        print("Nothing to do: pass --refresh, --missing and/or --seed-locks.")
+    if not (args.refresh or args.missing or args.seed_locks or args.apply_review):
+        print("Nothing to do: pass --refresh, --missing, --seed-locks and/or --apply-review.")
         return 1
     res = get_resolver()
     if args.refresh:
@@ -224,6 +233,22 @@ def cmd_ports(args) -> int:
                 print(f"  {vkey:16} call {c['call']} (arrival {c['arrival']}): "
                       f"{c['sent_forms']} sent form(s) -> {port}{clash}; "
                       f"unsent: {', '.join(c['unsent'])}")
+    if args.apply_review:
+        from .portcheck import apply_port_review
+
+        counts, errors = apply_port_review(Path(args.apply_review), res, vessels=set(list_vessels()))
+        if errors:
+            print(f"[ports] review NOT applied - fix these rows in {args.apply_review} and re-run:")
+            for e in errors:
+                print(f"  {e}")
+            return 1
+        if not counts:
+            print("[ports] no decisions in the review (Decision / Use port all blank)")
+        for vkey, c in sorted(counts.items()):
+            print(f"[ports] {vkey}: {c['accept']} accepted, {c['reject']} rejected "
+                  f"-> config/port_decisions/{vkey}.json")
+        if counts:
+            print("[ports] the next poll sends the accepted calls")
     return 0
 
 
@@ -417,6 +442,10 @@ def build_parser() -> argparse.ArgumentParser:
                     help="with --seed-locks: save the locks to state/<vessel>.port_calls.json")
     pt.add_argument("--history", action="store_true",
                     help="with --missing: also scan the archived fetches, not just the current window")
+    pt.add_argument("--apply-review", metavar="CSV",
+                    help="save the accept / reject decisions of a filled "
+                         "output/port_review_<date>.csv to config/port_decisions/<vessel>.json; "
+                         "the next poll sends the accepted calls")
     pt.set_defaults(func=cmd_ports)
 
     e = sub.add_parser("explain", help="show the field-by-field mapping trace for a report/date")

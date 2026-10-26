@@ -34,6 +34,13 @@ def test_name_match_is_exact_no_accent_space_or_suffix_tolerance(tmp_path):
         assert name is None and "not in the ports master" in why, near
 
 
+def test_commas_are_removed_before_the_name_match(tmp_path):
+    r = _resolver(tmp_path, {**MASTER, "BRXXX": "FPSO PIONEIRO DE LIBRA"})
+    assert r.match(None, "FPSO, Pioneiro de Libra") == ("FPSO PIONEIRO DE LIBRA", "")
+    assert r.match("FPSO ,PIONEIRO DE LIBRA", None) == ("FPSO PIONEIRO DE LIBRA", "")  # code field
+    assert r.match(None, "FPSO, FPSO PIONEIRO DE LIBRA")[0] is None         # only commas go
+
+
 def test_name_carried_in_the_code_field(tmp_path):
     r = _resolver(tmp_path, MASTER)
     # the source sometimes puts a location NAME in its code fields

@@ -128,6 +128,11 @@ _DEFAULT_SETTINGS: dict[str, Any] = {
         "source_copy_subject_prefix": "GeoForms source data",
     },
     "runtime": {"dry_run": True, "write_debug_json": True},
+    "ports": {
+        # A port not matched by code/name is taken from the vessel's position: the
+        # closest master port within this many nm (portcalls.py).
+        "max_distance_nm": 5.0,
+    },
 }
 
 
@@ -158,6 +163,10 @@ class Settings:
     @property
     def runtime(self) -> dict[str, Any]:
         return self.raw["runtime"]
+
+    @property
+    def ports(self) -> dict[str, Any]:
+        return self.raw.get("ports", {"max_distance_nm": 5.0})
 
     def path(self, key: str) -> Path:
         """Resolve a configured path (data_dir, output_dir, ...) to an absolute Path."""

@@ -10,6 +10,16 @@ paths:
   forms_dir: forms         # where vessel HTML forms live
   mappings_dir: mappings   # the customizable field-mapping files
 
+# ---- Ports ------------------------------------------------------------------
+ports:
+  # A port not matched by UNLOCODE / name is taken from the vessel's position:
+  # the closest master port within this many nm of the call's all-fast event /
+  # in-port noons / unberthing (geoforms/portcalls.py). Beyond it the call is held
+  # and listed in output/port_review_<date>.csv to accept / reject in bulk
+  # (`ports --apply-review`). Campos / Santos FPSOs sit 2.6-5 nm apart: an FPSO
+  # missing from the master can match its neighbour.
+  max_distance_nm: 5
+
 # ---- Data fetch (Databricks Delta Sharing) --------------------------------
 fetch:
   # Each run pulls a small trailing window so a late-arriving/edited noon

@@ -21,18 +21,23 @@ Order, for the Arrival, the in-port noons and the Departure alike:
        c. the call's unberthing event (the last 'Departure' row) - only once the
           call is finished (its Departure report is in the data) and a + b failed.
      The first hit is cached for the call.
-  c. Nothing within the limit -> the report is HELD. While the call is still open
+  c. Nothing within the limit, call finished -> the analyst's decision for the
+     call (PortDecisions, config/port_decisions/<vessel>.json, written by `ports
+     --apply-review` from the port_review CSV): accept -> its port for the whole
+     call; reject -> HELD.
+  d. Otherwise the report is HELD. While the call is still open
      a later in-port report may decide it (a held Arrival then goes out with it);
      once the call is finished the port must be added to the master
-     (then `poll --fetch-ports`). Every such call is recorded for the run
-     (CallPortCache.unresolved: reported name, the position a master port must
-     cover, nearest master ports, held forms) and `poll` lists them in
-     output/ports_to_add_<date>.csv (portcheck.write_ports_to_add).
+     (then `poll --fetch-ports`) or accepted in the review CSV. Every such call is
+     recorded for the run (CallPortCache.unresolved: reported name, the position a
+     master port must cover, nearest master ports, held forms) and `poll` lists
+     them in output/ports_to_add_<date>.csv (one row per place) and
+     output/port_review_<date>.csv (one row per finished call, to accept/reject).
 
 Arrival / Departure REPORT positions are not used: they are taken 2-10 nm out at
 the approach / departure point and point at the wrong port (tested on 2026 data).
-Beyond ~3 nm the closest master entry is usually a neighbouring FPSO, terminal or
-anchorage, hence the limit.
+The limit is settings `ports.max_distance_nm` (default 5). Campos / Santos FPSOs
+sit 2.6-5 nm apart, so an FPSO missing from the master can match its neighbour.
 
 The cache lives in state/<vessel>.port_calls.json, keyed by the Arrival report's
 EventId, and is written only on real (non dry-run) runs. Entries with "sent" are
@@ -49,10 +54,12 @@ from pathlib import Path
 
 from . import transforms as T
 from .classification import ORIGINAL_EVENT_TYPE, is_report
+from .config import REPO_ROOT
 from .ports import distance_nm
 from .state import STATE_DIR
 
-MAX_DISTANCE_NM = 3.0
+MAX_DISTANCE_NM = 5.0
+DECISIONS_DIR = REPO_ROOT / "config" / "port_decisions"
 ARRIVAL_REPORT, DEPARTURE_REPORT = "EndOfSeaPassage", "BeginOfSeaPassage"
 ALL_FAST_EVENT, UNBERTH_EVENT = "Arrival", "Departure"
 IN_PORT_NOONS = ("NoonPort", "NoonRiver", "NoonStoppage")
@@ -66,6 +73,8 @@ class CallPortCache:
         self.path = (Path(state_dir or STATE_DIR) / f"{vessel_key}.port_calls.json"
                      if vessel_key else None)
         self.persist = bool(persist and self.path)
+        self.max_nm = MAX_DISTANCE_NM
+        self.decisions: PortDecisions | None = None   # attached by the pipeline
         self.calls: dict[str, dict] = {}
         # calls no master port could be found for, this run only (never persisted):
         # what must be added to the master — see unresolved_entry
@@ -106,6 +115,37 @@ def cache_for(store) -> CallPortCache:
         cache = CallPortCache()
         store.port_calls = cache
     return cache
+
+
+class PortDecisions:
+    """The analyst's accept / reject for finished calls with no master port within
+    the limit, keyed like the call cache (the Arrival report's EventId). Lives in
+    config/port_decisions/<vessel>.json, not state/, so it survives a state reset.
+    Written by `ports --apply-review` from the port_review CSV (portcheck); the runs
+    only read it. Plain JSON, safe to edit by hand: "decision" is "accept" (the call
+    is sent with "port") or "reject" (the call stays held)."""
+
+    def __init__(self, vessel_key: str, decisions_dir: Path | None = None):
+        self.vessel_key = vessel_key
+        self.path = Path(decisions_dir or DECISIONS_DIR) / f"{vessel_key}.json"
+        self.entries: dict[str, dict] = {}
+        if self.path.exists():
+            try:
+                self.entries = json.loads(self.path.read_text(encoding="utf-8")) or {}
+            except (json.JSONDecodeError, OSError):
+                self.entries = {}
+
+    def get(self, key: str) -> dict | None:
+        return self.entries.get(key)
+
+    def set(self, key: str, entry: dict) -> None:
+        self.entries[key] = entry
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = Path(str(self.path) + ".tmp")
+        tmp.write_text(json.dumps(self.entries, indent=1, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, self.path)
 
 
 def _etype(r: dict) -> str:
@@ -217,11 +257,13 @@ def unresolved_entry(call: list[dict], resolver, code: str = "", name: str = "")
 
 
 def resolve_by_position(row: dict, rows: list[dict], resolver, cache: CallPortCache,
-                        why: str, max_nm: float = MAX_DISTANCE_NM,
+                        why: str, max_nm: float | None = None,
                         code: str = "", name: str = "") -> tuple[str | None, str]:
     """(MASTER NAME, "") from the call's cached/decided port, or (None, hold reason).
     `why` is the name/code match failure, kept in the hold reason; `code` / `name`
-    are the reported port, recorded in cache.unresolved when nothing resolves."""
+    are the reported port, recorded in cache.unresolved when nothing resolves.
+    `max_nm` defaults to the cache's limit (settings ports.max_distance_nm)."""
+    max_nm = max_nm or cache.max_nm
     call = find_call(row, rows)
     if not call:
         return None, why
@@ -246,6 +288,18 @@ def resolve_by_position(row: dict, rows: list[dict], resolver, cache: CallPortCa
             return port, ""
         if dist is not None and (closest is None or dist < closest):
             closest = dist
+    finished = call[-1].get("EventType") == DEPARTURE_REPORT
+    dec = cache.decisions.get(key) if cache.decisions and finished else None
+    if dec and dec.get("decision") == "accept" and dec.get("port"):
+        cache.put(key, {
+            "port": dec["port"], "distance_nm": dec.get("distance_nm"),
+            "from": "accepted in the port review", "source_port": why,
+            "decided": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        })
+        return dec["port"], ""
+    if dec:
+        why = (f"{why}; nearest master port {dec.get('port') or '-'} was rejected in the port "
+               f"review (config/port_decisions/{cache.decisions.vessel_key}.json)")
     if key not in cache.unresolved:
         cache.unresolved[key] = unresolved_entry(call, resolver, code, name)
     entry = cache.unresolved[key]

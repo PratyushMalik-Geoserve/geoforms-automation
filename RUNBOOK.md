@@ -557,9 +557,9 @@ object — check the event table), `source\*.csv` (the raw rows used).
 - **Clear `RECIPIENT_OVERRIDE`** for production; it overrides forms@geoserves.com.
 - **Ports must be in the ports master** (the cached GeoPerform ports table,
   `state/ports_cache.json`). A form's port is accepted only when its UNLOCODE is
-  in the master, or the source port name, upper-cased, is EXACTLY a master name
-  (also upper-cased — no other tolerance); the MASTER's name is sent, always in
-  UPPER CASE.
+  in the master, or the source port name, upper-cased and with its commas removed
+  ("FPSO, PIONEIRO DE LIBRA" → "FPSO PIONEIRO DE LIBRA"), is EXACTLY a master name
+  (no other tolerance); the MASTER's name is sent, always in UPPER CASE.
   **API vessels — one port per port call** (`geoforms/portcalls.py`; a call =
   Arrival report → Departure report). Every form of the call (Arrival, in-port
   noons, Departure) takes its port in this order:
@@ -568,19 +568,28 @@ object — check the event table), `source\*.csv` (the raw rows used).
      the call's port, even if the vessel later edits the Arrival's PortTo.
   1. The Arrival's PortTo (or PortUnlocode) matched against the master, carried
      forward to the noons and the Departure.
-  2. **Position fallback:** the closest master port **within 3 nm** of, in order:
+  2. **Position fallback:** the closest master port **within
+     `ports.max_distance_nm` (default 5 nm, `config/settings.yaml`)** of, in order:
      the call's all-fast event (first `Arrival` row), then its in-port noons
-     (NoonPort / NoonRiver / NoonStoppage; first one within 3 nm decides), then —
+     (NoonPort / NoonRiver / NoonStoppage; first one within the limit decides), then —
      only once the call is finished — its unberthing event (last `Departure` row).
      Decided ONCE per call and cached (real runs only). The Arrival / Departure
      REPORT positions (2-10 nm out) are never used. While no position decides it,
      the Arrival is held and goes out with the first in-port report that does.
-  3. Otherwise the form is **HELD** (`port … is not in the ports master`), nothing
+     ⚠ Campos / Santos FPSOs sit 2.6-5 nm apart, so an FPSO missing from the
+     master can be matched to its neighbour — spot-check the `port` of FPSO calls.
+  3. **Your port-review decision** (finished calls only): a call you **accepted**
+     in the review CSV is sent with that port (the nearest master port, or the one
+     you typed in `Use port`); a **rejected** call stays held. Saved in
+     `config/port_decisions/<vessel>.json` by `ports --apply-review` — see 6.14.
+  4. Otherwise the form is **HELD** (`port … is not in the ports master`), nothing
      is sent, and after `hold_days` it turns STUCK and alerts the analyst. Every
      `poll` lists these calls in `output/ports_to_add_<date>.csv` (one row per
      place: master-format Lat/Long, reported names, nearest master ports, held
-     forms, suggested action). Fix: add the port to the master, then run with
-     `--fetch-ports` — the held forms send on that run.
+     forms, suggested action) and `output/port_review_<date>.csv` (one row per
+     finished call, to accept / reject). Fix: add the port to the master and run
+     with `--fetch-ports`, or accept the call in the review (6.14) — the held
+     forms send on the next run.
   - `python -m geoforms ports --seed-locks [--vessel all] [--write]` (one-off, done
     2026-10-23): locks calls whose forms were sent before locks existed and still
     have unsent forms, to the port of their earliest sent form (read from
@@ -661,6 +670,49 @@ reconstruction snippet, or see the pattern: for each `is_report` row compute
 add `row["Id"]` to `sent_ids`. Bunkers are tracked by `last_bdn_time`, not
 `sent_ids`.
 
+### 6.14 Unmatched ports: update the cache, or accept / reject in bulk
+**Update only the ports cache** (after adding ports to the master; needs the
+whitelisted host and `GEOFORMS_SKIP_PORT_DB` unset):
+```powershell
+python -m geoforms ports --refresh
+```
+It replaces `state\ports_cache.json` with the whole live `Ports` table (old file
+kept as `.bak`) and leaves the cache untouched if the DB can't be read. The next
+`poll` (no `--fetch-ports` needed) sends the forms that were held for those ports.
+
+**Accept / reject the nearest port in bulk** — for a historical backfill where an
+STS area / FPSO doesn't belong in the master. Let the run finish; nothing stops for
+input. At the end every `poll` (dry run or send) writes
+`output\port_review_<date>.csv`: one row per **finished** port call still held for
+its port (open calls are left out — a later in-port noon may still resolve them).
+
+| Column | Meaning |
+|---|---|
+| Vessel, Call ID | the call (Call ID = the Arrival report's EventId) — don't edit |
+| Arrival / Departure (UTC) | the call's span |
+| Reported port, Reported UNLOCODE | what the vessel reported |
+| Forms held, Held forms | how many / which reports wait on this call |
+| Latitude, Longitude, Position from | the position checked (all-fast event, else first in-port noon, else unberthing) |
+| Nearest master port, Distance (nm) | the single closest master port to that position |
+| Other nearby master ports | the next two, for reference |
+| **Decision** | **you fill:** `accept` (or a / y / yes) or `reject` (r / n / no); blank = undecided |
+| **Use port** | optional: a different master port name to send instead (implies accept) |
+| Note | e.g. no position in the data — such calls can only be fixed in the master |
+
+Then apply it, and run the poll again:
+```powershell
+python -m geoforms ports --apply-review output\port_review_2026-10-27.csv
+python -m geoforms poll --vessel all --since 2024-12-01 --until 2025-12-01 --send
+```
+- Every filled row is checked first (decision value, master port name, vessel); on
+  any error **nothing** is saved and the bad rows are listed — fix and re-run.
+- **accept** → every report of the call is sent with that port on the next run.
+  **reject** → the call stays held, and is listed again in the next review with
+  `reject` pre-filled (change it to `accept` any time). Blank rows are ignored.
+- Decisions are saved in `config\port_decisions\<vessel>.json` — kept outside
+  `state\`, so a state reset doesn't lose them; every later run (dry run, send,
+  scheduled) reads them. You can also edit that JSON directly.
+
 ---
 
 ## 7. The commands you'll actually use
@@ -680,6 +732,12 @@ python -m geoforms poll --vessel eagle_passos --fetch --fresh --send --verbose
 
 # Bounded backfill — send only December, fetch only ~Nov..Jan (not up to today)
 python -m geoforms poll --vessel all --since 2025-12-01 --until 2025-12-31 --fetch --fresh --send
+
+# Update ONLY the ports cache (whole live Ports table -> state\ports_cache.json; old file -> .bak)
+python -m geoforms ports --refresh
+
+# Accept / reject the held port calls in bulk (fill Decision in the CSV the poll wrote first)
+python -m geoforms ports --apply-review output\port_review_2026-10-27.csv
 
 # Decode any code back to JSON (compare pipeline vs. a real browser submission)
 python -m geoforms decode output\eagle_passos\code\noon_2026-07-13T1200_NoonPort.code.txt

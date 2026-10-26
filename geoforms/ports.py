@@ -78,6 +78,13 @@ def distance_nm(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2 * _EARTH_RADIUS_NM * math.asin(min(1.0, math.sqrt(a)))
 
 
+def name_key(value: str | None) -> str:
+    """A port name as compared with the master: upper case, each comma (with the
+    spaces around it) replaced by one space ("FPSO, PIONEIRO DE LIBRA" -> "FPSO
+    PIONEIRO DE LIBRA"). Nothing else is normalised."""
+    return re.sub(r"\s*,\s*", " ", str(value or "").strip().upper()).strip()
+
+
 def is_unlocode(value: str | None) -> bool:
     v = (value or "").strip().upper()
     return bool(_UNLOCODE.match(v)) and v not in _PLACEHOLDER_CODES
@@ -92,6 +99,7 @@ class PortResolver:
         self.cache_path = cache_path or (REPO_ROOT / "state" / "ports_cache.json")
         self.by_code: dict[str, list[str]] = {}
         self.names: set[str] = set()
+        self.by_key: dict[str, str] = {}     # name_key -> master name (lowest PortId first)
         self.positions: list[tuple[str, float, float]] = []
         self.meta: dict = {}
         if self.cache_path.exists():
@@ -113,6 +121,11 @@ class PortResolver:
             self.by_code = {str(k).upper(): [str(v).upper()] for k, v in data.items() if v}
             self.names = {n for v in self.by_code.values() for n in v}
             self.meta = {"refreshed": None, "rows": None}
+        ordered = ([str(n).upper() for n in data.get("names") or []]
+                   if isinstance(data, dict) and data.get("format") in (2, 3) else sorted(self.names))
+        self.by_key = {}
+        for n in ordered:
+            self.by_key.setdefault(name_key(n), n)
 
     # -- DB connection ------------------------------------------------------ #
     def _connect(self, strict: bool = False):
@@ -215,10 +228,11 @@ class PortResolver:
     # -- Public API -------------------------------------------------------- #
     def match(self, unlocode: str | None, name: str | None) -> tuple[str | None, str]:
         """STRICT lookup against the ports master. Accepted when the UNLOCODE is in
-        the master, or when the API port NAME, upper-cased, is EXACTLY a master
-        name (upper-cased; no other normalisation). Returns (MASTER NAME, UPPER
-        CASE, "") or (None, reason) — the caller HOLDS the form until the port is
-        added to the master, instead of sending an unverified code/name."""
+        the master, or when the API port NAME equals a master name after name_key
+        (upper case, commas removed; nothing else). Returns
+        (MASTER NAME as in the master, "") or (None, reason) — the caller HOLDS the
+        form until the port is added to the master, instead of sending an
+        unverified code/name."""
         code = (unlocode or "").strip().upper()
         nm = (name or "").strip().upper()
         if is_unlocode(code) and code in self.by_code:
@@ -231,8 +245,8 @@ class PortResolver:
         # fields, e.g. "FPSO P-77 (FPSO)"). A code-shaped value is never matched as
         # a name — the master has ~90 junk rows named like codes ("BRPYF").
         for cand in (nm, "" if _UNLOCODE.match(code) else code):
-            if cand and cand in self.names:
-                return cand, ""
+            if cand and name_key(cand) in self.by_key:
+                return self.by_key[name_key(cand)], ""
         if not code and not nm:
             return None, "no port UNLOCODE or name in the source data"
         return None, (f"port {nm or '-'} ({code or 'no UNLOCODE'}) is not in the ports master "

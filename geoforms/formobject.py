@@ -376,9 +376,11 @@ def build_form_object(
     # CURRENT port must be in the ports master (the cached
     # GeoPerform ports table): its UNLOCODE, or the source port NAME, must match a
     # master entry, and the MASTER's name is sent. Otherwise the port call's port is
-    # taken from the vessel's position (closest master port within 3 nm of the
-    # all-fast event / first in-port noon / unberthing event, decided once per call:
-    # portcalls.py); failing that the form is HELD until the port is added to the
+    # taken from the vessel's position (closest master port within
+    # ports.max_distance_nm of the all-fast event / first in-port noon / unberthing
+    # event, decided once per call: portcalls.py), else the analyst's accepted
+    # nearest port (config/port_decisions); failing that the form is HELD until
+    # the port is added to the
     # master (then a run with --fetch-ports sends it) — an unverified code/name is
     # never sent. Never use PortToPortUnlocode (that's a
     # from-to route, not a port). Port is blank for a noon at sea.

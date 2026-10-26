@@ -14,7 +14,7 @@ from . import codegen, emailbody
 from .config import Settings, VesselConfig, env, env_bool, load_settings, load_vessel
 from .datastore import Datastore
 from .fetch import fetch_vessel_data
-from .portcalls import CallPortCache
+from .portcalls import CallPortCache, PortDecisions
 from .formobject import build_form_object
 from .formspec import load_formspec
 from .mapping import load_mapping
@@ -79,9 +79,7 @@ def run_report(
                          f"No data folder {data_dir}. Run a fetch first (--fetch).")
     store = Datastore.load(data_dir)
     _assert_single_vessel(store, vessel)
-    # ports decided per port call from the vessel's position (portcalls.py);
-    # remembered across runs only when this run really sends
-    store.port_calls = CallPortCache(vessel.key, persist=not dry_run)
+    store.port_calls = _port_call_cache(vessel, settings, dry_run)
 
     # 2. mapping + form spec
     mapping = load_mapping(REPORT_MAPPINGS[report])
@@ -101,6 +99,16 @@ def run_report(
         store.port_calls.lock(*res.port_call,
                               form=f"{sel.row.get('EventType')} {str(sel.row.get('LocalTime'))[:16]}")
     return res
+
+
+def _port_call_cache(vessel: VesselConfig, settings: Settings, dry_run: bool) -> CallPortCache:
+    """Ports decided per port call from the vessel's position (portcalls.py),
+    remembered across runs only when this run really sends, plus the analyst's
+    accept / reject decisions from the port review (config/port_decisions)."""
+    cache = CallPortCache(vessel.key, persist=not dry_run)
+    cache.max_nm = float(settings.ports.get("max_distance_nm", cache.max_nm))
+    cache.decisions = PortDecisions(vessel.key)
+    return cache
 
 
 def _assert_single_vessel(store: Datastore, vessel: VesselConfig) -> None:
@@ -542,9 +550,7 @@ def run_new_reports(
         return [RunResult(False, vessel.key, "-", "-", f"No data folder {data_dir}.")]
     store = Datastore.load(data_dir)
     _assert_single_vessel(store, vessel)
-    # ports decided per port call from the vessel's position (portcalls.py);
-    # remembered across runs only when this run really sends
-    store.port_calls = CallPortCache(vessel.key, persist=not dry_run)
+    store.port_calls = _port_call_cache(vessel, settings, dry_run)
     all_rows = store.rows("logabstractentries")
 
     # Timeline for the completeness check = all fetched rows + the stored

@@ -195,16 +195,37 @@ def trace_fields(spec: FormSpec, mapping: ReportMapping, row: dict,
 # --------------------------------------------------------------------------- #
 # Master name
 # --------------------------------------------------------------------------- #
-def _fill_master(form_object: dict, spec: FormSpec, store: Datastore, vessel: VesselConfig) -> None:
+def _master_at(store: Datastore, report_utc) -> dict | None:
+    """The officers row of the Master in command at `report_utc`: the latest
+    ActiveFromUtc on or before it. The officers table keeps only some crew
+    history (often just the current Master), so a report older than every
+    Master's ActiveFromUtc gets None -> the vessel-config fallback, never a
+    Master who joined after the report."""
+    import pandas as pd
+
+    when = pd.to_datetime(report_utc, errors="coerce", utc=True)
+    best, best_from = None, None
+    for r in store.rows("officers"):
+        if str(r.get("Rank", "")).lower() not in ("master", "captain"):
+            continue
+        since = pd.to_datetime(r.get("ActiveFromUtc"), errors="coerce", utc=True)
+        if pd.isna(since) or (not pd.isna(when) and since > when):
+            continue
+        if best_from is None or since > best_from:
+            best, best_from = r, since
+    return best
+
+
+def _fill_master(form_object: dict, spec: FormSpec, store: Datastore, vessel: VesselConfig,
+                 row: dict | None = None) -> None:
     if "firstname" not in spec.fields and "lastname" not in spec.fields:
         return
     first = form_object.get("firstname")
     last = form_object.get("lastname")
     if not first and not last and store.has("officers"):
-        for r in store.rows("officers"):
-            if str(r.get("Rank", "")).lower() in ("master", "captain"):
-                first, last = r.get("FirstName"), r.get("LastName")
-                break
+        r = _master_at(store, (row or {}).get("UniversalTimeCoordinated"))
+        if r is not None:
+            first, last = r.get("FirstName"), r.get("LastName")
     if not first and not last:
         first, last = vessel.master_first, vessel.master_last
     if first:
@@ -348,7 +369,7 @@ def build_form_object(
             verify_notes.append(f"{name} = {val!r}  ({fm.note or 'verify binding'})")
 
     # 3. master's name.
-    _fill_master(fo, spec, store, vessel)
+    _fill_master(fo, spec, store, vessel, row)
 
     # 3b. port name. A port a form of this port call was already SENT with stays
     # the call's port (portcalls step 0), even if the source changed since. Else the

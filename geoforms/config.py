@@ -91,11 +91,18 @@ _DEFAULT_SETTINGS: dict[str, Any] = {
             # incremental key for detecting NEW reports on each trigger.
             "silver_slog_logabstractentries": ["ReportingTime", "timestamp"],
             "silver_slog_fuels": ["BdnDateTime", "timestamp"],
+            # The event's own time, never LastChangedOn (a later edit would drop
+            # the row out of a bounded --until window).
+            "silver_slog_eventreports": ["Utc", "timestamp"],
+            "silver_slog_billofladings": ["BillingDate", "timestamp"],
         },
         "full_export_tables": [
+            "silver_slog_voyages",
             "silver_slog_ships",
             "silver_slog_managementdata",
             "silver_slog_operatingmaterials",
+            "silver_slog_officers",
+            "silver_slog_configurations",
         ],
         "export_unmapped_in_full": False,
         "archive": True,   # keep every fetch under data/<vessel>/_archive/<date>/

@@ -12,31 +12,36 @@ paths:
 
 # ---- Data fetch (Databricks Delta Sharing) --------------------------------
 fetch:
-  # The source is an INCREMENTAL extract keyed on an audit timestamp.
   # Each run pulls a small trailing window so a late-arriving/edited noon
   # report for the target day is still captured. 3 days is a safe overlap.
   lookback_days: 3
   ship_id_column: ShipId
   max_concurrent_downloads: 1     # raise carefully; big tables = RAM
-  # Per-table incremental date column: "col" (date) or [col, timestamp].
-  # Mirrors the original DataDownloaderParallelFiltered.py.
+  # Per-table date column: "col" (date) or [col, timestamp]. Rows are kept when
+  # this column falls in the fetch window, so it must be the EVENT's own time,
+  # never an audit column like LastChangedOn: a row edited after the window
+  # (e.g. an event report re-saved in 2026) would silently drop out of a bounded
+  # --until backfill. The server ignores the date/ShipId hints for these tables
+  # and returns the whole table, so the filter only decides which rows are kept.
   date_columns:
     silver_slog_fuels: [BdnDateTime, timestamp]
-    silver_slog_officers: [LastChangedOn, timestamp]
-    silver_slog_configurations: [LastChangedOn, timestamp]
-    silver_slog_eventreports: [LastChangedOn, timestamp]
-    silver_slog_billofladings: [LastChangedOn, timestamp]
+    silver_slog_eventreports: [Utc, timestamp]
+    silver_slog_billofladings: [BillingDate, timestamp]
     silver_slog_logabstractentries: [ReportingTime, timestamp]
   # Tables pulled in full (no date filter) - still restricted to the vessel's
   # ShipId and saved per vessel. voyages is here because the ordered speed of a
   # report is looked up in its voyage row: a LastChangedOn window would drop
   # voyage rows that were not re-saved recently, so their reports could not be
-  # matched.
+  # matched. officers / configurations are small reference tables whose rows
+  # stay valid long after they were last changed (a Master who joined months
+  # ago); the builder picks the Master active at each report's time.
   full_export_tables:
     - silver_slog_voyages
     - silver_slog_ships
     - silver_slog_managementdata
     - silver_slog_operatingmaterials
+    - silver_slog_officers
+    - silver_slog_configurations
   # Any other table -> skip.
   export_unmapped_in_full: false
   # Keep a day-wise historical archive of every fetch under

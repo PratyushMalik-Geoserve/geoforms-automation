@@ -39,6 +39,11 @@ the approach / departure point and point at the wrong port (tested on 2026 data)
 The limit is settings `ports.max_distance_nm` (default 5). Campos / Santos FPSOs
 sit 2.6-5 nm apart, so an FPSO missing from the master can match its neighbour.
 
+A BUNKER report's port comes from its own BDN location, not the call
+(resolve_bunkering): the BDN UNLOCODE / name, else the nearest master port within
+the limit of the bunkering position, else the review decision keyed
+"bunker:<BdnDateTime>" in the same port_review CSV / port_decisions file.
+
 The cache lives in state/<vessel>.port_calls.json, keyed by the Arrival report's
 EventId, and is written only on real (non dry-run) runs. Entries with "sent" are
 locks (step 0); calls sent before locks existed are seeded once from the sent
@@ -312,6 +317,63 @@ def resolve_by_position(row: dict, rows: list[dict], resolver, cache: CallPortCa
                       f"in-port noon or unberthing positions{near}")
     return None, (f"{why}; no master port within {max_nm:g} nm of the call's positions yet{near} "
                   f"- waiting for the all-fast event / next in-port noon")
+
+
+BUNKER_KEY = "bunker:"
+
+
+def bunker_key(bdn_time: str) -> str:
+    """Review / decision key of one bunkering (its fuels.BdnDateTime, the same key
+    as state.sent_bunkers), next to the port calls' Arrival EventIds."""
+    return f"{BUNKER_KEY}{bdn_time}"
+
+
+def resolve_bunkering(key: str, places: list[tuple[str, dict | None]], resolver,
+                      cache: CallPortCache, why: str, *, at: str, form: str,
+                      code: str = "", name: str = "",
+                      max_nm: float | None = None) -> tuple[str | None, str]:
+    """Port of a bunker report whose BDN location is not in the master by code /
+    name: (MASTER NAME, "") or (None, hold reason). A bunkering is its own review
+    item (keyed `key`, see bunker_key), not part of a port call: it happens at one
+    place (often an STS / anchorage spot), and the call's carried-forward port can
+    be stale (EAGLE HANOVER's Walvis Bay STS sits in a call reported as AUBNE).
+
+      a. the closest master port within MAX_DISTANCE_NM of the bunkering's
+         position: the first of `places` ((label, row) in order, e.g. the BDN
+         location, then the Bunkering event) that has one;
+      b. else the analyst's decision from the port review: accept -> its port;
+         reject -> HELD;
+      c. else HELD, recorded in cache.unresolved -> ports_to_add / port_review CSVs
+         (arrival = departure = the bunkering time, so it is listed for review)."""
+    max_nm = max_nm or cache.max_nm
+    label, pos = next(((lb, _position(r)) for lb, r in places if r and _position(r)), ("", None))
+    closest: float | None = None
+    if pos and resolver.positions:
+        port, closest = resolver.nearest(*pos, max_nm)
+        if port:
+            return port, ""
+    dec = cache.decisions.get(key) if cache.decisions else None
+    if dec and dec.get("decision") == "accept" and dec.get("port"):
+        return dec["port"], ""
+    if dec:
+        why = (f"{why}; nearest master port {dec.get('port') or '-'} was rejected in the port "
+               f"review (config/port_decisions/{cache.decisions.vessel_key}.json)")
+    if key not in cache.unresolved:
+        cache.unresolved[key] = {
+            "code": (code or "").strip().upper(), "name": (name or "").strip().upper(),
+            "arrival": at, "departure": at, "position": pos, "position_from": label,
+            "spread_nm": 0.0 if pos else None,
+            "nearest": [(n, round(d, 1)) for n, d in resolver.closest(*pos)] if pos else [],
+            "held": [],
+        }
+    if form not in cache.unresolved[key]["held"]:
+        cache.unresolved[key]["held"].append(form)
+    if not pos:
+        return None, f"{why}; no bunkering position in the data - accept a port in the port review"
+    if not resolver.positions:
+        return None, f"{why} (ports master cache has no positions - run ports --refresh)"
+    return None, (f"{why}; no master port within {max_nm:g} nm of the bunkering position "
+                  f"(closest {closest:.1f} nm)")
 
 
 def seed_locks(rows: list[dict], sent_ids: set[str], form_port, cache: CallPortCache) -> list[dict]:

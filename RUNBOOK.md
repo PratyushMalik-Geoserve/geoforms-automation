@@ -276,11 +276,23 @@ kept in the row as `OriginalEventType` (`promote_missing_noons`).
 8. Advance the watermark to this report's `ReportingTime`, save the report
    snapshot, and record its `Id`.
 
-**Step 4 — Bunker reports.** From `fuels`, take BDN rows with `BdnDateTime >`
-the bunker watermark, group by `BdnDateTime`, and send one Bunker report each.
+**Step 4 — Bunker reports.** From `fuels`, group the BDN rows by `BdnDateTime`
+(one bunkering = one Bunker report) and send each one not yet in
+`sent_bunkers` — tracked per bunkering exactly like `sent_ids`. `--since` /
+`--until` bound the report's local date (the `Bunkering` event's LocalTime);
+without them only the last `hold_days`+7 days are checked. A held bunker is
+retried next run and does not stop the later ones.
 
-**Step 5 — Persist state** (`state/<vessel>.json`): report watermark, BDN
-watermark, previous-report snapshot, processed IDs.
+The bunker's port comes from its own BDN location (`fuels.BdnLocation`), never
+from the port call: (1) its UNLOCODE / port name in the ports master; else (2)
+the closest master port within `ports.max_distance_nm` of the bunkering position
+(the BDN location's own position, else the `Bunkering` event's) — this covers STS
+spots reported with only a position and `OtherLocationName`; else (3) the
+analyst's decision from the port review (6.14, Call ID `bunker:<BdnDateTime>`);
+else HELD and listed in the port review CSV.
+
+**Step 5 — Persist state** (`state/<vessel>.json`): report watermark, sent
+report IDs, sent bunkerings (`sent_bunkers`), previous-report snapshot.
 
 ### Late-arriving / out-of-order data — "complete-or-hold"
 
@@ -389,7 +401,7 @@ so `--fetch-ports` works; set it to `1` only to force fully offline (then
 | `--fresh` | with `--fetch`, re-download instead of reusing cached CSVs |
 | `--since YYYY-MM-DD` | process reports whose **local (event) date** ≥ this; also sets the fetch window start (minus a `hold_days` completeness buffer). The manual-backfill lower bound. |
 | `--until YYYY-MM-DD` | process reports whose **local (event) date** ≤ this; also **caps** the fetch window at `until`+buffer instead of pulling up to today. The manual-backfill upper bound — see 6.6. |
-| `--limit N` | cap the **performance reports** (noon/arrival/departure) to N this run — **`--limit 0` = none, i.e. bunker reports only**. Bunkers are a separate pass and are never limited by this. |
+| `--limit N` | cap the **performance reports** (noon/arrival/departure) to N this run — **`--limit 0` = none, i.e. bunker reports only**. Bunkers are a separate pass and are never limited by this (they do follow `--since` / `--until`). |
 | `--verbose` / `-v` | print full per-report detail. **Default** shows a compact live progress line + per-vessel and grand-total summaries (see 6.4). |
 | `--dry-run` | build + write artifacts, send nothing, don't touch state |
 | `--send` | actually email **and** persist state (incrementally) |
@@ -604,7 +616,8 @@ object — check the event table), `source\*.csv` (the raw rows used).
   - `python -m geoforms ports --missing --history` lists every port in the API
     vessels' data (current window + archives) that would hold, with the action to
     take in the master → `output/ports_missing_<date>.csv`. Add `--refresh` to do
-    both in one go. A held **bunker** also pauses the later bunkers (one watermark).
+    both in one go. A held **bunker** is retried next run; it does not stop the
+    later bunkers (each bunkering is tracked on its own in `sent_bunkers`).
   Note the plain string `"0"` is truthy, so `GEOFORMS_SKIP_PORT_DB` is parsed as a
   real bool now (`0`/blank = DB allowed).
 - **Steaming hours / Main Engine Hrs** are filled only on **noon-at-sea and
@@ -667,8 +680,17 @@ those forms are never re-sent. (This is a one-off recovery — with incremental
 saving, state can no longer be lost this way.) Ask the maintainer for the
 reconstruction snippet, or see the pattern: for each `is_report` row compute
 `"{report_key}_{LocalTime:%Y-%m-%dT%H%M}_{EventType}"`; if that `.json` exists,
-add `row["Id"]` to `sent_ids`. Bunkers are tracked by `last_bdn_time`, not
-`sent_ids`.
+add `row["Id"]` to `sent_ids`. Bunkers are tracked in `sent_bunkers` (one
+`BdnDateTime` per sent bunkering — the `BdnDateTime` column of
+`output\<vessel>\source\bunker_*.csv`), not `sent_ids`.
+
+**States from before per-bunker tracking** (only a `last_bdn_time` watermark,
+no `sent_bunkers`) are migrated automatically on the first run: every bunkering
+up to that watermark whose `source\bunker_*.csv` was written by a live send
+(i.e. no later than the state file) is recorded as sent — the run prints
+`[state] N bunker report(s) … recorded as already sent`. Bunkerings older than the
+watermark that were never sent (e.g. outside the window of the first run) are not,
+so a `--since` backfill now sends them.
 
 ### 6.14 Unmatched ports: update the cache, or accept / reject in bulk
 **Update only the ports cache** (after adding ports to the master; needs the
@@ -684,15 +706,18 @@ kept as `.bak`) and leaves the cache untouched if the DB can't be read. The next
 STS area / FPSO doesn't belong in the master. Let the run finish; nothing stops for
 input. At the end every `poll` (dry run or send) writes
 `output\port_review_<date>.csv`: one row per **finished** port call still held for
-its port (open calls are left out — a later in-port noon may still resolve them).
+its port (open calls are left out — a later in-port noon may still resolve them),
+plus one row per **bunker report** held for its port (Call ID
+`bunker:<BdnDateTime>`, Held forms `Bunker <local time>`). A bunker row is decided
+on its own — accepting it does not touch the port call it happened in.
 
 | Column | Meaning |
 |---|---|
-| Vessel, Call ID | the call (Call ID = the Arrival report's EventId) — don't edit |
-| Arrival / Departure (UTC) | the call's span |
+| Vessel, Call ID | the call (Call ID = the Arrival report's EventId, or `bunker:<BdnDateTime>` for a bunker report) — don't edit |
+| Arrival / Departure (UTC) | the call's span (a bunker row: the BDN time in both) |
 | Reported port, Reported UNLOCODE | what the vessel reported |
 | Forms held, Held forms | how many / which reports wait on this call |
-| Latitude, Longitude, Position from | the position checked (all-fast event, else first in-port noon, else unberthing) |
+| Latitude, Longitude, Position from | the position checked (all-fast event, else first in-port noon, else unberthing; a bunker row: the BDN location, else the Bunkering event) |
 | Nearest master port, Distance (nm) | the single closest master port to that position |
 | Other nearby master ports | the next two, for reference |
 | **Decision** | **you fill:** `accept` (or a / y / yes) or `reject` (r / n / no); blank = undecided |
@@ -706,7 +731,8 @@ python -m geoforms poll --vessel all --since 2024-12-01 --until 2025-12-01 --sen
 ```
 - Every filled row is checked first (decision value, master port name, vessel); on
   any error **nothing** is saved and the bad rows are listed — fix and re-run.
-- **accept** → every report of the call is sent with that port on the next run.
+- **accept** → every report of the call (or the bunker report, for a `bunker:`
+  row) is sent with that port on the next run.
   **reject** → the call stays held, and is listed again in the next review with
   `reject` pre-filled (change it to `accept` any time). Blank rows are ignored.
 - Decisions are saved in `config\port_decisions\<vessel>.json` — kept outside

@@ -157,6 +157,33 @@ def _window_rows(store: Datastore, report_row: dict) -> list[dict]:
     return picked or [report_row]
 
 
+def _seed_sent_bunkers(settings: Settings, vessel_key: str, st) -> list[str]:
+    """One-off migration of a state written before per-bunker tracking: the bunkers
+    that state's watermark (last_bdn_time) stands for, i.e. the BdnDateTimes in
+    output/<vessel>/source/bunker_*.csv that are <= the watermark and were written
+    no later than the state file. A live send writes that CSV and then saves the
+    state; a dry run saves no state, so a bunker only ever built in a dry run (or
+    first built after this change) is not counted as sent."""
+    import csv as _csv
+
+    from .state import STATE_DIR
+
+    state_file = STATE_DIR / f"{vessel_key}.json"
+    if not st.last_bdn_time or not state_file.exists():
+        return []
+    saved = state_file.stat().st_mtime
+    keys: set[str] = set()
+    for p in (settings.path("output_dir") / vessel_key / "source").glob("bunker_*.csv"):
+        if p.stat().st_mtime > saved:
+            continue
+        with p.open(encoding="utf-8", newline="") as fh:
+            for r in _csv.DictReader(fh):
+                k = str(r.get("BdnDateTime") or "")
+                if k and k <= st.last_bdn_time:
+                    keys.add(k)
+    return sorted(keys)
+
+
 def _export_source(settings: Settings, vessel_key: str, stem: str, rows: list[dict]) -> str:
     """Write the exact CSV rows used to build a report, for analyst verification."""
     import csv as _csv
@@ -265,17 +292,34 @@ def _bunker_tables(fuels_grp: list[dict], masses: list[dict],
     return fuel_rows, bio_rows
 
 
-def _bdn_port(fuels_row: dict):
-    """Bunkering port from the fuels row's nested `BdnLocation`, checked against the
-    ports master: (master name, "") or (None, hold reason) — see PortResolver.match."""
+def _bdn_port(fuels_row: dict, event_row: dict | None = None, cache: CallPortCache | None = None,
+              form: str = ""):
+    """Bunkering port: (master name, "") or (None, hold reason). The fuels row's
+    nested `BdnLocation` UNLOCODE / port name checked against the ports master (see
+    PortResolver.match); failing that (e.g. an STS spot with only a position and
+    OtherLocationName), with a `cache`, the nearest master port to the bunkering
+    position or the analyst's port-review decision (portcalls.resolve_bunkering)."""
     from .eventdata import parse_event_report_data
     from .ports import get_resolver
+    from .portcalls import bunker_key, resolve_bunkering
+    resolver = get_resolver()
     loc = parse_event_report_data(fuels_row.get("BdnLocation"))
-    if not isinstance(loc, dict):
-        return None, "no bunkering location (BdnLocation) in the source data"
-    code = str(loc.get("Unlocode") or "").strip()
-    name = str(loc.get("PortName") or "").strip()
-    return get_resolver().match(code, name)
+    loc = loc if isinstance(loc, dict) else None
+    code = str((loc or {}).get("Unlocode") or "").strip()
+    name = str((loc or {}).get("PortName") or "").strip()
+    if loc:
+        port, why = resolver.match(code, name)
+        if port:
+            return port, ""
+    else:
+        why = "no bunkering location (BdnLocation) in the source data"
+    if cache is None:
+        return None, why
+    bdn_time = str(fuels_row.get("BdnDateTime") or "")
+    return resolve_bunkering(bunker_key(bdn_time),
+                             [("bunkering location (BDN)", loc), ("bunkering event", event_row)],
+                             resolver, cache, why, at=bdn_time[:16], form=form, code=code,
+                             name=name or str((loc or {}).get("OtherLocationName") or "").strip())
 
 
 # form field -> BunkeringDetails datetime keys (local, UTC) for the offset.
@@ -699,19 +743,33 @@ def run_new_reports(
                   f"Last error: {results[-1].message}", flush=True)
             break
 
-    # Bunker reports from new BDN rows (fuels.BdnDateTime watermark, point 4).
-    # ONE report per BDN entry. BDN details (grade, density, sulphur, viscosity,
-    # BDN no.) come from `fuels`; the quantity lifted (MT) and the report's LOCAL
-    # time come from the matching logabstract `Bunkering` event (fuels.BdnDateTime
-    # is UTC, so it is only the watermark, never the reported time).
+    # Bunker reports, ONE per bunkering. BDN details (grade, density, sulphur,
+    # viscosity, BDN no.) come from `fuels`; the quantity lifted (MT) and the
+    # report's LOCAL time come from the matching logabstract `Bunkering` event
+    # (fuels.BdnDateTime is UTC, so it is only the bunkering's key, never the
+    # reported time). Tracked like the other reports: each bunkering's BdnDateTime
+    # goes into st.sent_bunkers once delivered and is never re-sent; --since /
+    # --until bound the report's local date; without them only the last
+    # hold_days+7 days are checked (as for the performance reports).
+    if st.sent_bunkers is None:
+        st.sent_bunkers = _seed_sent_bunkers(settings, vessel_key, st)
+        if st.sent_bunkers:
+            print(f"    [state] {len(st.sent_bunkers)} bunker report(s) up to "
+                  f"{st.last_bdn_time[:16]} recorded as already sent (per-bunker tracking)",
+                  flush=True)
     if store.has("fuels") and not aborted:
         from .transforms import iso_datetime_from_local_utc
         bunker_events = [r for r in store.rows("logabstractentries")
                          if r.get("EventType") == "Bunkering"]
-        fuels = [r for r in store.rows("fuels") if str(r.get("BdnDateTime", ""))]
-        new_bdn = sorted((r for r in fuels
-                          if not st.last_bdn_time or str(r.get("BdnDateTime", "")) > st.last_bdn_time),
+        sent_bdn = set(st.sent_bunkers)
+        new_bdn = sorted((r for r in store.rows("fuels")
+                          if str(r.get("BdnDateTime", "")) and str(r.get("BdnDateTime")) not in sent_bdn),
                          key=lambda r: str(r.get("BdnDateTime", "")))
+        if s_date is None and u_date is None:
+            bdn_floor = today - timedelta(days=hold_days + 7)
+            new_bdn = [r for r in new_bdn
+                       if not _parse_dt(r.get("BdnDateTime"))
+                       or _parse_dt(r.get("BdnDateTime")).date() >= bdn_floor]
         if new_bdn:
             from itertools import groupby
             bmap = load_mapping(REPORT_MAPPINGS["bunker"])
@@ -730,18 +788,25 @@ def run_new_reports(
                     [ev.get("LocalTime"), ev.get("UniversalTimeCoordinated")]) if ev else None
                 # masses from THIS bunkering's event only (not the global list), so a
                 # grade lifted at several ports gets its own port's quantity.
+                key_time = reporttime or bdn_time
+                # --since / --until on the report's local date (LocalTime of the
+                # Bunkering event; the UTC BdnDateTime when there is no event)
+                bdn_dt = _parse_dt(key_time[:10])
+                if bdn_dt and ((s_date and bdn_dt.date() < s_date)
+                               or (u_date and bdn_dt.date() > u_date)):
+                    continue
                 fuel_rows, bio_rows = _bunker_tables(frs, _row_bunker_masses(ev), fuel_types)
-                port, port_why = _bdn_port(head)
+                # BDN location, else nearest master port / port-review decision
+                # (a held one is listed in the port_review CSV like a port call)
+                port, port_why = _bdn_port(head, ev, store.port_calls, form=f"Bunker {key_time[:16]}")
                 overrides = {"bdnbiofuel": bio_rows, "port": port, "_hold_reason": port_why}
                 if reporttime:
                     overrides["reporttime"] = reporttime
                 overrides.update(_bunker_details(store, ev))
-                key_time = reporttime or bdn_time
                 stem = "bunker_" + key_time[:16].replace(":", "").replace(" ", "T")
                 src = frs + ([ev] if ev is not None else [])
                 bdns = ", ".join(sorted({str(f.get("BdnNumber", "")) for f in frs if f.get("BdnNumber")}))
                 grades = "+".join(str(f.get("TypeKey", "")) for f in frs)
-                grp_bdn_max = max(str(f.get("BdnDateTime", "")) for f in frs)
                 try:
                     res = _deliver(vessel, settings, "bunker", head, store, bspec, bmap, dry_run,
                                    stem=stem,
@@ -752,21 +817,19 @@ def run_new_reports(
                     res = RunResult(False, vessel.key, "bunker", stem, f"send failed: {e}")
                 results.append(res)
                 if res.held:
-                    # bunkers go out in BdnDateTime order behind one watermark, so a
-                    # held bunker stops the pass: later ones wait, nothing is skipped
+                    # each bunkering is tracked on its own: a held one is retried on
+                    # the next run and does not stop the later ones
                     cnt["held"] += 1
                     if verbose:
                         print_result(res)
-                    break
+                    continue
                 cnt["completed"] += 1
                 if res.ok:
                     if res.sent and not dry_run:
-                        # INCREMENTAL: advance the bunker watermark past this bunkering.
-                        st.last_bdn_time = max(st.last_bdn_time or "", grp_bdn_max)
+                        # INCREMENTAL: record this bunkering as delivered.
+                        st.sent_bunkers.append(bdn_time)
                         save_state(vessel_key, st)
                         cnt["sent"] += 1
-                    elif dry_run:
-                        st.last_bdn_time = max(st.last_bdn_time or "", grp_bdn_max)
                 else:
                     cnt["failed"] += 1
                 if verbose:

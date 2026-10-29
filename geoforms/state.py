@@ -26,13 +26,20 @@ class VesselState:
     last_reporting_time: str | None = None       # informational: max ReportingTime seen
     sent_ids: list[str] = field(default_factory=list)   # reports actually DELIVERED (never re-send)
     last_report: dict[str, Any] | None = None    # snapshot for proration continuity
-    last_bdn_time: str | None = None             # watermark for bunker (BdnDateTime)
+    # Bunker reports DELIVERED, one key per bunkering (its fuels.BdnDateTime, the
+    # group key of one bunker form) - checked like sent_ids. None = a state written
+    # before per-bunker tracking: the pipeline seeds it once (pipeline._seed_sent_bunkers).
+    sent_bunkers: list[str] | None = None
+    # Legacy bunker watermark (max BdnDateTime sent before per-bunker tracking).
+    # No longer advanced; only used to seed sent_bunkers.
+    last_bdn_time: str | None = None
 
     def to_json(self) -> dict:
         return {
             "last_reporting_time": self.last_reporting_time,
             "sent_ids": self.sent_ids[-5000:],   # cap (years of daily reports)
             "last_report": self.last_report,
+            "sent_bunkers": self.sent_bunkers,
             "last_bdn_time": self.last_bdn_time,
         }
 
@@ -53,6 +60,7 @@ def load_state(vessel_key: str) -> VesselState:
         last_reporting_time=d.get("last_reporting_time"),
         sent_ids=d.get("sent_ids") or d.get("processed_ids") or [],   # back-compat
         last_report=d.get("last_report"),
+        sent_bunkers=d.get("sent_bunkers"),
         last_bdn_time=d.get("last_bdn_time"),
     )
 

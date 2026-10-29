@@ -140,7 +140,7 @@ def cmd_poll(args) -> int:
         try:
             print_ports_to_add(*write_ports_to_add(totals["ports_to_add"], out))
             path, n = write_port_review(totals["ports_to_add"], out)
-            print(f"\n PORT REVIEW: {n} finished call(s) held for their port -> {path}\n"
+            print(f"\n PORT REVIEW: {n} finished call(s) / bunkering(s) held for their port -> {path}\n"
                   f"   fill Decision (accept / reject, or a master name in Use port), then run\n"
                   f"   python -m geoforms ports --apply-review \"{path}\"", flush=True)
         except PermissionError as e:

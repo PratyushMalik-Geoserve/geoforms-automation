@@ -310,7 +310,8 @@ def write_ports_to_add(entries: list[dict], output_dir: Path) -> tuple[Path, lis
 # for its port); the analyst fills Decision (and optionally Use port) and runs
 # `ports --apply-review <csv>`, which saves config/port_decisions/<vessel>.json.
 # The next poll sends the accepted calls. Open calls are left out: a later in-port
-# noon may still resolve them.
+# noon may still resolve them. A held bunker report is a row of its own, Call ID
+# "bunker:<BdnDateTime>" (portcalls.resolve_bunkering), applied the same way.
 # --------------------------------------------------------------------------- #
 REVIEW_COLUMNS = ["Vessel", "Call ID", "Arrival (UTC)", "Departure (UTC)", "Reported port",
                   "Reported UNLOCODE", "Forms held", "Held forms", "Latitude", "Longitude",

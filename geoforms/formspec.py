@@ -182,5 +182,14 @@ def parse_form(html: str, form_id: str) -> FormSpec:
 
 @lru_cache(maxsize=8)
 def load_formspec(html_path: str, form_id: str) -> FormSpec:
+    """The form spec of a vessel's form HTML. Refuses a form that carries only the
+    hidden header (imo, refId, ...) and no report fields: every report built from
+    it would go out empty (2026-10-27: EAGLE LYON's first form was such a shell)."""
     html = Path(html_path).read_text(encoding="utf-8", errors="replace")
-    return parse_form(html, form_id)
+    spec = parse_form(html, form_id)
+    if all(name in META_NAMES for name in spec.fields):
+        raise ValueError(
+            f"{Path(html_path).name}: {form_id} has no report fields, only the hidden header "
+            f"({len(spec.fields)} fields) - the form HTML is incomplete; nothing is built or "
+            f"sent for this vessel until it is replaced with the full form")
+    return spec

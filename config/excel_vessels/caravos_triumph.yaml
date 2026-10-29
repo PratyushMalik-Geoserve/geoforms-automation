@@ -1,0 +1,34 @@
+# ============================================================================
+#  Excel-ingestion vessel: CARAVOS TRIUMPH  (lighter form build: Arrival/Departure
+#  REPORT forms, BunkeringReportForm)
+#  The `imo` is matched to the IMO column in an incoming workbook to route the
+#  file to this config.
+# ============================================================================
+
+key: caravos_triumph
+imo: "9584310"
+vessel_name: Caravos Triumph
+vessel_code: CRTH
+client_name: Geoserve
+
+form_html: "forms/excel_ingestion/GeoPerform-CARAVOS TRIUMPH.html"
+
+# Form fuelType options this vessel uses: the four its form's fuel tables are
+# seeded with. Sheet fuel names resolve to the first of these that matches via
+# mappings/excel/fuel_aliases.yaml (HSFO has no alias group: a block / grade named
+# exactly "HSFO" passes through as the form option).
+# CONFIRM against the workbook's fuel blocks once it arrives.
+fuel_types: ["VLSFO (<=20 CST)", "VLSFO (>20 CST)", "LSMGO", "HSFO"]
+
+# Excel `Form Identifier` -> form id in this vessel's form HTML (<form id="...">).
+# This build names its port forms ArrivalReportForm / DepartureReportForm.
+# Add an entry here if this vessel's workbook uses another identifier.
+form_types:
+  Noon At Sea:  NoonReportForm
+  Noon In Port: NoonReportForm
+  Arrival:      ArrivalReportForm
+  Departure:    DepartureReportForm
+
+# Bunker-sheet rows fill this form id (fuel table `fueltypeandquantity`, like
+# BunkeringFormForm).
+bunker_form_type: BunkeringReportForm

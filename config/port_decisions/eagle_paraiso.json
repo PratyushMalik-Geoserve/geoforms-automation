@@ -1,0 +1,47 @@
+{
+ "711654": {
+  "decision": "accept",
+  "port": "ANGRA DOS REIS (FPSO)",
+  "reported": "BRANF",
+  "arrival": "14-03-2025 06:00",
+  "departure": "15-03-2025 19:30",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "713434": {
+  "decision": "accept",
+  "port": "FPSO P-77",
+  "reported": "FPSO, P77",
+  "arrival": "23-03-2025 21:00",
+  "departure": "24-03-2025 14:00",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "722453": {
+  "decision": "accept",
+  "port": "SAO FRANCISCO DO SUL TERMINAL",
+  "reported": "BRQFS",
+  "arrival": "27-04-2025 02:00",
+  "departure": "28-04-2025 11:00",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "729623": {
+  "decision": "accept",
+  "port": "SAO FRANCISCO DO SUL TERMINAL",
+  "reported": "BRQFS",
+  "arrival": "30-05-2025 08:30",
+  "departure": "31-05-2025 14:30",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "768432": {
+  "decision": "accept",
+  "port": "FPSO P-75",
+  "reported": "P-75 (FPSO)",
+  "arrival": "26-11-2025 09:45",
+  "departure": "26-11-2025 13:46",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ }
+}

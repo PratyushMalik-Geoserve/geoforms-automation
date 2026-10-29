@@ -1,0 +1,133 @@
+{
+ "687479": {
+  "decision": "accept",
+  "port": "LOUISIANA OFFSHORE OIL PORT",
+  "reported": "USLO9",
+  "arrival": "30-11-2024 09:00",
+  "departure": "05-12-2024 21:12",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "691036": {
+  "decision": "accept",
+  "port": "OFFSHORE GALVESTON NO. 1",
+  "reported": "STS, MT C. GENUINE",
+  "arrival": "15-12-2024 23:54",
+  "departure": "17-12-2024 07:30",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "692446": {
+  "decision": "accept",
+  "port": "GALVESTON LIGHT 1",
+  "distance_nm": "5.8",
+  "reported": "STS, MT  PHOENIX VANTAGE",
+  "arrival": "22-12-2024 04:42",
+  "departure": "23-12-2024 05:18",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "693143": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LZ",
+  "distance_nm": "13.9",
+  "reported": "STS, MT RIMTHAN",
+  "arrival": "25-12-2024 18:00",
+  "departure": "26-12-2024 19:24",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "698167": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LIGHTERING AREA",
+  "distance_nm": "6.8",
+  "reported": "STS, MT DIA",
+  "arrival": "16-01-2025 00:12",
+  "departure": "17-01-2025 18:18",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "710940": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LZ",
+  "distance_nm": "5.4",
+  "reported": "STS, DTH STALLION",
+  "arrival": "10-03-2025 15:24",
+  "departure": "12-03-2025 22:24",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "711857": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LIGHTERING AREA",
+  "distance_nm": "19.6",
+  "reported": "STS, MT CASPAR",
+  "arrival": "14-03-2025 20:42",
+  "departure": "17-03-2025 00:00",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "752761": {
+  "decision": "accept",
+  "port": "PACIFIC LIGHTERING AREA",
+  "reported": "PACIFIC LIGHTERING AREA EX ATHERINA (STS)",
+  "arrival": "10-09-2025 21:59",
+  "departure": "13-09-2025 18:18",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "752990": {
+  "decision": "accept",
+  "port": "PACIFIC LIGHTERING AREA",
+  "reported": "PACIFIC LIGHTERING AREA EX ATHERINA (STS)",
+  "arrival": "14-09-2025 20:18",
+  "departure": "16-09-2025 09:48",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "754480": {
+  "decision": "accept",
+  "port": "PACIFIC LIGHTERING AREA",
+  "reported": "PACIFIC LIGHTERING AREA EX MARAN ARES (STS)",
+  "arrival": "21-09-2025 06:00",
+  "departure": "22-09-2025 07:30",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "757259": {
+  "decision": "accept",
+  "port": "PACIFIC LIGHTERING AREA",
+  "reported": "PACIFIC LIGHTERING AREA EX MARAN ARES (STS)",
+  "arrival": "05-10-2025 14:12",
+  "departure": "06-10-2025 18:18",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "759065": {
+  "decision": "accept",
+  "port": "PACIFIC LIGHTERING AREA",
+  "reported": "PACIFIC LIGHTERING AREA EX FRONT GANDER (STS)",
+  "arrival": "13-10-2025 13:00",
+  "departure": "14-10-2025 15:30",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "761294": {
+  "decision": "accept",
+  "port": "PACIFIC LIGHTERING AREA",
+  "reported": "PACIFIC LIGHTERING AREA EX FRONT GANDER (STS)",
+  "arrival": "24-10-2025 03:30",
+  "departure": "25-10-2025 08:48",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "762421": {
+  "decision": "accept",
+  "port": "PACIFIC LIGHTERING AREA",
+  "reported": "PACIFIC LIGHTERING AREA EX DHT BRONCO (STS)",
+  "arrival": "30-10-2025 03:42",
+  "departure": "31-10-2025 05:36",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ }
+}

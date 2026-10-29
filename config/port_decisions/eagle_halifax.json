@@ -1,0 +1,89 @@
+{
+ "689201": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LZ",
+  "distance_nm": "5.1",
+  "reported": "STS, CYAN NOVA",
+  "arrival": "07-12-2024 22:36",
+  "departure": "12-12-2024 18:36",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "712311": {
+  "decision": "accept",
+  "port": "OFFSHORE GALVESTON NO. 1",
+  "distance_nm": "8.4",
+  "reported": "STS, PHOENIX JAMNAGAR",
+  "arrival": "17-03-2025 22:54",
+  "departure": "22-03-2025 14:42",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "726950": {
+  "decision": "accept",
+  "port": "FREEPORT (USA) LZ",
+  "distance_nm": "10.8",
+  "reported": "STS, SHADEN",
+  "arrival": "19-05-2025 06:00",
+  "departure": "22-05-2025 07:18",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "730758": {
+  "decision": "accept",
+  "port": "HOUSTON OFF SHORE",
+  "reported": "STS, HOUSTON",
+  "arrival": "04-06-2025 13:18",
+  "departure": "04-06-2025 15:00",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "735670": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LZ",
+  "distance_nm": "5.1",
+  "reported": "STS, ALMI ATLAS",
+  "arrival": "26-06-2025 01:48",
+  "departure": "27-06-2025 04:30",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "748046": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LZ",
+  "distance_nm": "5.7",
+  "reported": "STS, MARAN DANAE",
+  "arrival": "21-08-2025 04:36",
+  "departure": "23-08-2025 00:24",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "749488": {
+  "decision": "accept",
+  "port": "OFFSHORE GALVESTON NO. 1",
+  "reported": "STS, AJWAD",
+  "arrival": "29-08-2025 00:48",
+  "departure": "30-08-2025 03:18",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "753743": {
+  "decision": "accept",
+  "port": "OFFSHORE GALVESTON NO. 1",
+  "distance_nm": "6.1",
+  "reported": "DILONG SPIRIT (STS)",
+  "arrival": "18-09-2025 06:18",
+  "departure": "19-09-2025 19:24",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "756932": {
+  "decision": "accept",
+  "port": "COVENAS OFFSHORE TERMINAL",
+  "reported": "COCOV",
+  "arrival": "01-10-2025 18:06",
+  "departure": "03-10-2025 12:18",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ }
+}

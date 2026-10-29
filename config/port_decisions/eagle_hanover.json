@@ -1,0 +1,51 @@
+{
+ "686027": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LZ",
+  "distance_nm": "7.4",
+  "reported": "STS, CORPUS LIGHTERING ZONE",
+  "arrival": "25-11-2024 17:30",
+  "departure": "03-12-2024 01:42",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "743826": {
+  "decision": "accept",
+  "port": "FPSO MARLIN NATUNA",
+  "reported": "FOREL WHP NATUNA (FPSO)",
+  "arrival": "03-08-2025 01:24",
+  "departure": "07-08-2025 07:30",
+  "source": "port_review_2026-10-26.csv",
+  "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "bunker:2024-12-18 02:06:00+00:00": {
+  "decision": "accept",
+  "port": "GALVESTON BAY ENTRANCE",
+  "distance_nm": "13.5",
+  "reported": "GALVESTON FAIRWAY ANCHORAGE",
+  "arrival": "18-12-2024 02:06",
+  "departure": "18-12-2024 02:06",
+  "source": "port_review_2026-10-30.csv",
+  "decided": "2026-10-29T19:23:21+00:00"
+ },
+ "bunker:2025-02-24 23:36:00+00:00": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LZ",
+  "distance_nm": "14.6",
+  "reported": "CORPUS CHRISTI ANCH.",
+  "arrival": "24-02-2025 23:36",
+  "departure": "24-02-2025 23:36",
+  "source": "port_review_2026-10-30.csv",
+  "decided": "2026-10-29T19:23:21+00:00"
+ },
+ "bunker:2025-03-23 09:00:00+00:00": {
+  "decision": "accept",
+  "port": "WALVIS BAY",
+  "distance_nm": "5.2",
+  "reported": "WALVIS BAY",
+  "arrival": "23-03-2025 09:00",
+  "departure": "23-03-2025 09:00",
+  "source": "port_review_2026-10-30.csv",
+  "decided": "2026-10-29T19:23:21+00:00"
+ }
+}

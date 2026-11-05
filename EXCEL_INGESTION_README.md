@@ -238,6 +238,32 @@ performance-reporting forms like this:
   Loaded/Discharged (m3). Departure's *Total Cargo Volume* is cargo **on board**,
   not the quantity loaded or discharged, so it is not filled from this column.
 
+**Later LNG layout (Adam LNG, Celsius Gandhinagar).** One row per report (the
+report's single event, if any, sits on the same row), plus an *ADDITIONAL FIELDS
+— named per GeoPerform* block. Additionally mapped:
+
+| Excel column | Form field |
+|---|---|
+| Mean Draft (when `MID Draft (m)` is empty) | `meandraft` |
+| Required Arrival Time | `requiredarrivaltime` (datetime) |
+| Generator 1–4 Hrs / KWhrs | `generatorone…four`, `generatorone…fourkwhrs` |
+| CT1–CT4 Vapor Temperature (deg. C) | `ctone…ctfourvaportemperature` |
+| Reliquification Plant Running Hrs | `reliquificationplantrunninghrs` |
+| Main Engine Hrs, Average KW, Average RPM (ME1), ME Output %, Turbocharger RPM, Scavenge Air Pressure (bar), air-cooler temps, Drop After Air Cooler | the **ME 1** fields (`mainengineonehours`, `averagekwmeone`, …) — the LNG forms are twin-engine and have no generic ME fields; the workbook notes say these columns carry ME1 |
+| Torque (kNm) | `meonetorquenm`, ×1000 (form unit is Nm) |
+| Main Engine 2 Hours, Average RPM/KW (ME2), ME 2 T/Chrgr RPM, ME 2 Scavenge air pressure, ME 2 air-cooler temps | the **ME 2** fields; listed under `exact_columns` so a workbook without them never borrows the ME1 value via the containment fallback |
+
+**Type of Boil Off** comes per report from `NBOG (source flag)` (`value_maps` in
+`columns.yaml`): Yes → `NBOG`, No → `NBOG plus FBOG`, blank → `NBOG`. These two
+vessels therefore don't fix `typeofboiloff` under `constants` (a constant would
+override it); Mode of Operation stays the constant `Boil Off - Gas Mode`.
+
+Fuel blocks `LNG Otto DFMS` / `LNG Diesel` → `LNG`; `VLSFO (<=80 CST)` (the
+vessel's LFO) → `VLSFO (>20 CST)`. Not mapped: the Event ROB Start/End/Consumption
+columns (the nested event fuel table comes from the fuel blocks, identical when
+the event spans the report period), the Pump-Log loading volumes, and the
+*SOURCE FIELDS WITH NO GEOPERFORM EQUIVALENT* block.
+
 ### 5.3 Report-level fuel table (from the main row)
 The main row's fuel block → one row per fuel grade in `atseabunkerrobdetails`
 (at sea) or `inportbunkerrobdetails` (in port):

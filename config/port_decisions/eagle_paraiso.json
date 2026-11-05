@@ -43,5 +43,14 @@
   "departure": "26-11-2025 13:46",
   "source": "port_review_2026-10-26.csv",
   "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "859532": {
+  "decision": "accept",
+  "port": "FPSO P-79 (FPSO)",
+  "reported": "P-79 (FPSO)",
+  "arrival": "01-11-2026 14:00",
+  "departure": "03-11-2026 12:30",
+  "source": "port_review_2026-11-05.csv",
+  "decided": "2026-11-05T07:19:57+00:00"
  }
 }

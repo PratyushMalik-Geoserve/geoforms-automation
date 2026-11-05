@@ -551,3 +551,51 @@ def test_match_option_ignores_case():
     opts = ["Boil Off - Gas Mode", "Fuel Oil"]
     assert M.match_option("Boil Off - Gas mode", opts) == "Boil Off - Gas Mode"
     assert M.match_option("Gas", opts) is None
+
+
+def test_scalar_label_list_takes_first_non_empty():
+    cols = _ci({"MID Draft (m)": 3, "Mean Draft": 7})
+    assert M._first_value(cols, {3: None, 7: 9.8}, ["MID Draft (m)", "Mean Draft"]) == 9.8
+    assert M._first_value(cols, {3: 10.1, 7: 9.8}, ["MID Draft (m)", "Mean Draft"]) == 10.1
+    assert M._first_value(cols, {7: 9.8}, "Mean Draft") == 9.8
+
+
+def test_exact_column_skips_containment_fallback():
+    # a workbook with ME1 'Average KW' but no 'Average KW (ME2)' column
+    cols = _ci({"Average KW": 4})
+    assert cols.col("Average KW (ME2)") == 4                  # loose match would copy ME1
+    from geoforms.excel.config import load_column_map
+    exact = frozenset(load_column_map()["exact_columns"])
+    assert M._first_value(cols, {4: 3742}, "Average KW (ME2)", exact) is None
+    assert M._first_value(cols, {4: 3742}, "Average KW", exact) == 3742
+
+
+def test_lng_engine_variant_fuel_names_resolve_to_form_options():
+    from geoforms.excel.config import load_fuel_aliases
+    aliases = load_fuel_aliases()
+    ft = ["LNG", "LSMGO", "VLSFO (>20 CST)", "HSFO"]
+    assert M.resolve_fuel("LNG Otto DFMS", ft, aliases) == "LNG"
+    assert M.resolve_fuel("LNG Diesel", ft, aliases) == "LNG"
+    assert M.resolve_fuel("VLSFO (<=80 CST)", ft, aliases) == "VLSFO (>20 CST)"
+
+
+def test_nbog_flag_sets_type_of_boil_off_per_report():
+    from geoforms.excel.config import ExcelVesselConfig, load_column_map, load_fuel_aliases
+    from geoforms.formspec import load_formspec
+    v = ExcelVesselConfig.from_file(REPO / "config" / "excel_vessels" / "adam_lng.yaml")
+    if not v.form_html.exists():
+        pytest.skip("Adam LNG form not present")
+    spec = load_formspec(str(v.form_html), "NoonReportPerformanceReportingLNGForm")
+    colmap = load_column_map()
+    layout = R.TemplateLayout(header_row=0, data_start=1,
+                              cols=_ci({"Report Date/Time": 0, "NBOG (source flag)": 1}))
+    def boil_off(flag):
+        rep = R.ReportGroup(imo="9501186", report_dt_raw="x", form_identifier="Noon at sea",
+                            main={0: "13-06-2026 12:00-05:00", 1: flag})
+        fo, _, _ = M.build_report_form_object(spec, v, rep, colmap,
+                                              load_fuel_aliases(), layout)
+        return fo.get("typeofboiloff"), fo.get("modeofoperation")
+    assert boil_off("Yes") == ("NBOG", "Boil Off - Gas Mode")
+    assert boil_off("No") == ("NBOG plus FBOG", "Boil Off - Gas Mode")
+    assert boil_off(None) == ("NBOG", "Boil Off - Gas Mode")
+    assert colmap["value_maps"]["typeofboiloff"]["default"] == "NBOG"

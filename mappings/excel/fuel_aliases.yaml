@@ -26,8 +26,14 @@
   form_types: [LSMGO, MGO, MDO]
 
 # --- VLSFO, high viscosity band --------------------------------------------
-- source:     [LFO, "VLSFO>20cst", "VLSFO > 20cst", "VLSFO (>20 CST)", RMG380, RMK380]
+# "VLSFO (<=80 CST)" is the LNG workbooks' label for the vessel's LFO (Adam LNG,
+# Celsius Gandhinagar); their forms offer only the >20 / <=20 bands, and LFO is >20.
+- source:     [LFO, "VLSFO>20cst", "VLSFO > 20cst", "VLSFO (>20 CST)", RMG380, RMK380, "VLSFO (<=80 CST)"]
   form_types: ["VLSFO (>20 CST)"]
+
+# --- LSIFO, high viscosity band (Lila Norfolk) ------------------------------
+- source:     ["LSIFO>20cst", "LSIFO > 20cst", "LSIFO (>20 CST)"]
+  form_types: ["LSIFO (>20 CST)"]
 
 # --- VLSFO, low viscosity band ---------------------------------------------
 - source:     ["LS LFO", "LSLFO", "VLSFO<=20cst", "VLSFO <= 20cst", "VLSFO (<=20 CST)", RMD80, RME180]
@@ -37,6 +43,7 @@
 # --- LNG --------------------------------------------------------------------
 # "LNG" is the report fuel-block label in the LNG-carrier workbooks (Al Sene,
 # Shafallah, Jozef Pilsudski, BW Lesmes); aliased so it is validated against the form instead of passing
-# through as a manual entry.
-- source:     [LNG, "LNG Otto DFSS"]
+# through as a manual entry. The engine-type variants (Adam LNG: Otto DFMS, Celsius
+# Gandhinagar: Diesel) are all the single form option LNG.
+- source:     [LNG, "LNG Otto DFSS", "LNG Otto DFMS", "LNG Diesel"]
   form_types: ["LNG"]

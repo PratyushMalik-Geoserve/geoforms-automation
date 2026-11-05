@@ -21,7 +21,7 @@ from typing import Any
 from .. import transforms as T
 from ..formobject import snap_to_option
 from ..formspec import FormSpec
-from .reader import BunkerRow, FuelBlock, ReportGroup, TemplateLayout
+from .reader import BunkerRow, FuelBlock, ReportGroup, TemplateLayout, _norm
 
 # ---- Report routing --------------------------------------------------------
 # The HTML form id each Excel `Form Identifier` fills is PER VESSEL — form builds
@@ -104,6 +104,24 @@ def _scalar_str(v: Any) -> str | None:
     if float(n).is_integer():
         return str(int(n))
     return f"{n:.6f}".rstrip("0").rstrip(".")
+
+
+def _first_value(cols, cells: dict[int, Any], label: Any,
+                 exact: frozenset[str] = frozenset()) -> Any:
+    """The cell under `label`; a LIST of labels is tried in order and the first
+    non-empty cell wins (workbook layouts that name the same field differently,
+    e.g. 'MID Draft (m)' vs 'Mean Draft'). A label listed in `exact` must match a
+    header exactly: no containment fallback, so a missing 'Average KW (ME2)'
+    does not pick up the 'Average KW' column."""
+    for lab in (label if isinstance(label, list) else [label]):
+        if lab in exact:
+            c = cols.by_label.get(_norm(lab))
+            v = None if c is None else cells.get(c)
+        else:
+            v = cols.value(cells, lab)
+        if v is not None:
+            return v
+    return None
 
 
 def parse_excel_dt(v: Any) -> datetime | None:
@@ -405,10 +423,11 @@ def build_report_form_object(spec: FormSpec, vessel, report: ReportGroup, colmap
 
     # scalars
     scale = colmap.get("scalar_scale") or {}
+    exact = frozenset(colmap.get("exact_columns") or [])
     for fld, label in (colmap.get("scalars") or {}).items():
         if fld not in spec.fields:
             continue
-        cell = cols.value(main, label)
+        cell = _first_value(cols, main, label, exact)
         if fld in scale:                        # unit conversion (e.g. bar -> mmWg)
             n = _num(cell)
             val = None if n is None else _scalar_str(round(n * scale[fld], 1))
@@ -421,6 +440,20 @@ def build_report_form_object(spec: FormSpec, vessel, report: ReportGroup, colmap
             val = snap_to_option(val, fspec.options)
         fo[fld] = val
 
+    # coded scalars: a column whose value is translated through a lookup, e.g.
+    # 'NBOG (source flag)' Yes/No -> typeofboiloff. Blank / unknown -> `default`.
+    for fld, m in (colmap.get("value_maps") or {}).items():
+        fspec = spec.fields.get(fld)
+        if fspec is None:
+            continue
+        raw = _scalar_str(_first_value(cols, main, m.get("column"), exact))
+        lookup = {str(k).strip().lower(): v for k, v in (m.get("values") or {}).items()}
+        val = lookup.get(raw.lower()) if raw else None
+        val = val if val is not None else m.get("default")
+        if val is None:
+            continue
+        fo[fld] = match_option(val, fspec.options) if fspec.is_select else val
+
     # per-vessel constants (vessel YAML `constants`), e.g. LNG mode of operation
     for fld, val in (getattr(vessel, "constants", None) or {}).items():
         fspec = spec.fields.get(fld)
@@ -432,7 +465,7 @@ def build_report_form_object(spec: FormSpec, vessel, report: ReportGroup, colmap
     for fld, label in (colmap.get("datetimes") or {}).items():
         if fld not in spec.fields:
             continue
-        iso = to_form_iso(parse_excel_dt(cols.value(main, label)))
+        iso = to_form_iso(parse_excel_dt(_first_value(cols, main, label)))
         if iso:
             fo[fld] = iso
 

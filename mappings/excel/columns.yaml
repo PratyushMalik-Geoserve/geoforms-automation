@@ -49,7 +49,7 @@ scalars:
   Incineratorhours: "Incinerator Hrs"
   fwddraft: "FWD Draft (m)"
   aftdraft: "AFT Draft (m)"
-  meandraft: "MID Draft (m)"
+  meandraft: ["MID Draft (m)", "Mean Draft"]   # first non-empty wins (LNG workbooks: 'Mean Draft')
   cargoonboard: "Cargo Quantity (MT)"
   dwt: "DWT (MT)"
   displacement: "Displacement (MT)"
@@ -116,17 +116,78 @@ scalars:
   ctthreepressure: "CT3 Pressure (kpa)"
   ctfourliquidtemperature: "CT4 Liquid Temperature (deg. C)"
   ctfourpressure: "CT4 Pressure (kpa)"
+  ctonevaportemperature: "CT1 Vapor Temperature (deg. C)"
+  cttwovaportemperature: "CT2 Vapor Temperature (deg. C)"
+  ctthreevaportemperature: "CT3 Vapor Temperature (deg. C)"
+  ctfourvaportemperature: "CT4 Vapor Temperature (deg. C)"
+  # GENERATORS
+  generatorone: "Generator 1 Hrs"
+  generatoronekwhrs: "Generator 1 KWhrs"
+  generatortwo: "Generator 2 Hrs"
+  generatortwokwhrs: "Generator 2 KWhrs"
+  generatorthree: "Generator 3 Hrs"
+  generatorthreekwhrs: "Generator 3 KWhrs"
+  generatorfour: "Generator 4 Hrs"
+  generatorfourkwhrs: "Generator 4 KWhrs"
+  reliquificationplantrunninghrs: "Reliquification Plant Running Hrs"
+  # MAIN ENGINES. The LNG forms are twin-engine: they have ME1/ME2 fields and none
+  # of the generic ME fields above. Per the workbook's Transformation_Notes the
+  # generic engine columns (Main Engine Hrs, Average KW, Torque, T/C RPM, air
+  # cooler, scavenge) carry the ME1 values; ME2 values sit in their own columns.
+  mainengineonehours: "Main Engine Hrs"
+  averagekwmeone: "Average KW"
+  averagerpmmeone: "Average RPM (ME1)"
+  meoneoutput: "ME Output %"
+  meonetorquenm: "Torque (kNm)"                 # converted kNm -> Nm, see scalar_scale
+  meonetchrgrrpm: "Turbocharger RPM"
+  meonescavengeairpressuremmwg: "Scavenge Air Pressure (bar)"   # form label is bar: no conversion
+  meoneaircoolerairtempin: "Air Cooler Temp In (°C)"
+  meoneaircoolerairtempout: "Air Cooler Temp Out (°C)"
+  meoneaircoolerwatertempin: "Water In Air Cooler In (°C)"
+  meoneaircoolertempout: "Water In Air Cooler Out (°C)"
+  meonedropafteraircooler: "Drop After Air Cooler (°C)"
+  mainenginetwohours: "Main Engine 2 Hours"
+  averagerpmmetwo: "Average RPM (ME2)"
+  averagekwmetwo: "Average KW (ME2)"
+  metwotchrgrrpm: "ME 2 T/Chrgr RPM"
+  metwoscavengeairpressuremmwg: "ME 2 Scavenge air pressure (bar)"
+  metwoaircoolerairtempout: "ME 2 Air Cooler Air Temp-Out (deg. C)"
+  metwoaircoolerwatertempin: "ME 2 Air Cooler Water Temp-In (degC)"
+
+# Coded columns: the cell value (case-insensitive) is looked up in `values`; a
+# blank or unlisted value gets `default`. Only written when the form has the field,
+# and a vessel YAML `constants` entry for the same field still overrides it.
+value_maps:
+  typeofboiloff:                         # LNG forms: Type of Boil Off
+    column: "NBOG (source flag)"
+    values: {"Yes": "NBOG", "No": "NBOG plus FBOG"}
+    default: "NBOG"
+
+# Scalar columns that must match a header EXACTLY (no containment fallback).
+# The ME2 columns contain their generic ME1 sibling's name ('Average KW (ME2)' ⊃
+# 'Average KW'), so on a workbook WITHOUT the ME2 column the fallback would copy
+# the ME1 value into the ME2 field.
+exact_columns:
+  - "Main Engine 2 Hours"
+  - "Average RPM (ME2)"
+  - "Average KW (ME2)"
+  - "ME 2 T/Chrgr RPM"
+  - "ME 2 Scavenge air pressure (bar)"
+  - "ME 2 Air Cooler Air Temp-Out (deg. C)"
+  - "ME 2 Air Cooler Water Temp-In (degC)"
 
 # Unit conversions applied to a scalar's numeric value before it is written
 # (form_field -> multiplier). Result rounded to 1 decimal.
 scalar_scale:
   scavengeairpressuremmwg: 10197.16   # bar -> mmWg (1 bar = 10197.16 mmH2O)
+  meonetorquenm: 1000                 # kNm -> Nm (LNG form field 'ME 1 Torque (Nm)')
 
 # Datetime fields: parsed from 'dd-mm-yyyy HH:MM[:SS][+HH:MM]' -> form ISO
 # 'YYYY-MM-DDThh:mm:ss±HH:MM'.
 datetimes:
   reporttime: "Report Date/Time"
   sbeengineatberth: "SBE At Berth"
+  requiredarrivaltime: "Required Arrival Time"   # LNG forms (Charterers Voyage Orders)
 
 # Upcoming-ports table: one row from these columns ('eta' is treated as a datetime).
 upcoming_ports:
@@ -206,3 +267,11 @@ bunker:
 #   Total Boil Off (m3)                       -> no form field (consumption is per fuel row)
 #   Cargo Loaded/Discharged (m3)              -> no matching field (Departure's
 #                                                'Total Cargo Volume' is cargo ON BOARD)
+# Later LNG workbook layout (Adam LNG, Celsius Gandhinagar: one row per report):
+#   Average Liquid/Vapour Temperature, Average Pressure -> the form computes them
+#   LNG Quantity Before/After (Un)Loading, Volume (Un)Loaded -> Pump Log forms only
+#   Event Duration, Event ROB Start/End/Consumption - <fuel> -> the nested event
+#                                                fuel table is read from the fuel blocks
+#                                                (same figures when the event spans the
+#                                                whole report period)
+#   'SOURCE FIELDS WITH NO GEOPERFORM EQUIVALENT' block -> no form field

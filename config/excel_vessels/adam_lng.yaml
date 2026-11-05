@@ -1,0 +1,40 @@
+# ============================================================================
+#  Excel-ingestion vessel: ADAM LNG  (LNG carrier, diesel-electric, LNG
+#  performance-reporting forms)
+#  The `imo` is matched to the IMO column in an incoming workbook to route the
+#  file to this config.
+# ============================================================================
+
+key: adam_lng
+imo: "9501186"
+vessel_name: Adam LNG
+vessel_code: ADLN
+client_name: Geoserve
+
+form_html: "forms/excel_ingestion/GeoPerform-ADAM LNG.html"
+
+# Form fuelType options this vessel uses (the grades in its workbook's fuel
+# blocks: LSMGO, LNG Otto DFMS, VLSFO (<=80 CST)). Sheet fuel names resolve to
+# the first of these that matches via mappings/excel/fuel_aliases.yaml:
+# LNG Otto DFMS -> LNG, VLSFO (<=80 CST) (the vessel's LFO) -> VLSFO (>20 CST).
+fuel_types: ["LNG", "LSMGO", "VLSFO (>20 CST)"]
+
+# Excel `Form Identifier` -> form id in this vessel's form HTML (<form id="...">).
+# Add an entry here if this vessel's workbook uses another identifier.
+form_types:
+  Noon At Sea:  NoonReportPerformanceReportingLNGForm
+  Noon In Port: NoonReportPerformanceReportingLNGForm
+  Arrival:      ArrivalNoticePerformanceReportingLNGForm
+  Departure:    DepartureNoticePerformanceReportingLNGForm
+
+# Bunker-sheet rows fill this form id (this workbook has no Bunker sheet).
+bunker_form_type: BunkeringFormForm
+
+# Fixed values written on every report (form field -> value); ignored by a form
+# that lacks the field. Select values must be one of the field's form options.
+# Same LNG settings as Al Sene / Shafallah. Type of Boil Off is NOT fixed here: it
+# comes per report from the 'NBOG (source flag)' column (Yes -> NBOG, No -> NBOG
+# plus FBOG; see value_maps in mappings/excel/columns.yaml).
+constants:
+  fueloilequivalent: "0.492"                # ESTIMATED LNG ONBOARD - Fuel Oil Equivalent Factor
+  modeofoperation: "Boil Off - Gas Mode"    # MODE OF OPERATION

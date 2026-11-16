@@ -25,7 +25,18 @@ def _reports_for(vessel_key: str, requested: str) -> list[str]:
 
 
 def _vessels_for(requested: str) -> list[str]:
-    return list_vessels() if requested == "all" else [requested]
+    """'all', one vessel key, or a comma-separated list of keys
+    (e.g. "eagle_halifax,eagle_hanover"). Every key is checked up front, so a typo
+    stops the run before anything is fetched or sent."""
+    known = list_vessels()
+    if requested.strip().lower() == "all":
+        return known
+    keys = list(dict.fromkeys(k.strip() for k in requested.split(",") if k.strip()))
+    unknown = [k for k in keys if k not in known]
+    if not keys or unknown:
+        raise SystemExit(f"Unknown vessel key(s): {', '.join(unknown) or '(none given)'}. "
+                         f"Known: {', '.join(known)}")
+    return keys
 
 
 def cmd_run(args) -> int:
@@ -379,7 +390,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command", required=True)
 
     r = sub.add_parser("run", help="fetch/build/send a report")
-    r.add_argument("--vessel", required=True, help="vessel key, or 'all'")
+    r.add_argument("--vessel", required=True, help="vessel key, comma-separated keys, or 'all'")
     r.add_argument("--report", default="noon",
                    help="noon|arrival|departure|bunker|all (default: noon)")
     r.add_argument("--date", help="YYYY-MM-DD | today | yesterday (default: settings)")
@@ -391,7 +402,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.set_defaults(func=cmd_run)
 
     po = sub.add_parser("poll", help="process ALL new reports since the last run (trigger entry point)")
-    po.add_argument("--vessel", required=True, help="vessel key, or 'all'")
+    po.add_argument("--vessel", required=True, help="vessel key, comma-separated keys, or 'all'")
     po.add_argument("--fetch", action="store_true", help="fetch fresh data first")
     po.add_argument("--fresh", action="store_true", help="with --fetch, re-download")
     po.add_argument("--fetch-ports", action="store_true",
@@ -419,7 +430,7 @@ def build_parser() -> argparse.ArgumentParser:
     po.set_defaults(func=cmd_poll)
 
     f = sub.add_parser("fetch", help="fetch data only")
-    f.add_argument("--vessel", required=True, help="vessel key, or 'all'")
+    f.add_argument("--vessel", required=True, help="vessel key, comma-separated keys, or 'all'")
     f.add_argument("--date", help="window END date (default: today); alias of --until")
     f.add_argument("--since", help="window START date (YYYY-MM-DD) for a bounded range fetch")
     f.add_argument("--until", help="window END date (YYYY-MM-DD); overrides --date")
@@ -434,7 +445,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="re-pull the whole live Ports table from the DB (replaces state/ports_cache.json)")
     pt.add_argument("--missing", action="store_true",
                     help="list ports in the vessels' API data that are not in the ports master")
-    pt.add_argument("--vessel", default="all", help="vessel key, or 'all' (with --missing / --seed-locks)")
+    pt.add_argument("--vessel", default="all", help="vessel key, comma-separated keys, or 'all' (with --missing / --seed-locks)")
     pt.add_argument("--seed-locks", action="store_true",
                     help="one-off: lock each port call's port to its earliest sent form "
                          "(preview unless --write)")

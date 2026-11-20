@@ -7,5 +7,105 @@
   "departure": "04-09-2025 15:36",
   "source": "port_review_2026-10-26.csv",
   "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "493240": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LIGHTERING AREA",
+  "distance_nm": "20.9",
+  "reported": "STS, CORPUS CHRISTI LIGHTERING AREA",
+  "arrival": "08-01-2023 21:00",
+  "departure": "10-01-2023 01:48",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "494263": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LIGHTERING AREA",
+  "distance_nm": "23.8",
+  "reported": "STS, CORPUS CHRISTI LIGHTERING AREA",
+  "arrival": "12-01-2023 21:24",
+  "departure": "14-01-2023 20:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "bunker:2023-01-26 20:54:00+00:00": {
+  "decision": "accept",
+  "port": "FREEPORT (USA) LZ",
+  "distance_nm": "6",
+  "reported": "GOLA",
+  "arrival": "26-01-2023 20:54",
+  "departure": "26-01-2023 20:54",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "509072": {
+  "decision": "accept",
+  "port": "FREEPORT (USA) LZ",
+  "distance_nm": "10.3",
+  "reported": "STS, GOLA",
+  "arrival": "12-03-2023 02:12",
+  "departure": "15-03-2023 18:18",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "511059": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LIGHTERING AREA",
+  "distance_nm": "20.3",
+  "reported": "STS, CCLZ",
+  "arrival": "19-03-2023 19:30",
+  "departure": "21-03-2023 07:12",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "512551": {
+  "decision": "accept",
+  "port": "GALVESTON LIGHT 1",
+  "distance_nm": "8.6",
+  "reported": "STS, GOLA",
+  "arrival": "26-03-2023 10:12",
+  "departure": "27-03-2023 14:12",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "528494": {
+  "decision": "accept",
+  "port": "GALVESTON LIGHT 2",
+  "distance_nm": "9.4",
+  "reported": "STS, SABINE LIGHTERING AREA",
+  "arrival": "25-05-2023 22:12",
+  "departure": "26-05-2023 22:12",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "568049": {
+  "decision": "accept",
+  "port": "LOUISIANA OFFSHORE OIL PORT",
+  "distance_nm": "6.2",
+  "reported": "USLO8",
+  "arrival": "26-10-2023 23:48",
+  "departure": "06-11-2023 14:12",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "575208": {
+  "decision": "accept",
+  "port": "SABINE NO 2 LZ",
+  "distance_nm": "6.6",
+  "reported": "STS, SABINE LIGHTERING AREA",
+  "arrival": "24-11-2023 03:48",
+  "departure": "25-11-2023 06:48",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "582966": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LZ",
+  "distance_nm": "15.8",
+  "reported": "STS, CORPUS CHRISTI LZ",
+  "arrival": "23-12-2023 21:00",
+  "departure": "25-12-2023 04:54",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
  }
 }

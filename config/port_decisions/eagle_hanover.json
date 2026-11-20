@@ -47,5 +47,275 @@
   "departure": "23-03-2025 09:00",
   "source": "port_review_2026-10-30.csv",
   "decided": "2026-10-29T19:23:21+00:00"
+ },
+ "492523": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LIGHTERING AREA",
+  "distance_nm": "6.1",
+  "reported": "STS, CORPUS CHRISTI LTRG AREA",
+  "arrival": "06-01-2023 00:42",
+  "departure": "07-01-2023 06:42",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "500667": {
+  "decision": "accept",
+  "port": "FREEPORT (USA) LZ",
+  "distance_nm": "11.1",
+  "reported": "STS, GALVESTON OFFSHORE LTRG AREA",
+  "arrival": "07-02-2023 01:12",
+  "departure": "08-02-2023 10:30",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "502867": {
+  "decision": "accept",
+  "port": "OFFSHORE GALVESTON NO. 1",
+  "distance_nm": "9.2",
+  "reported": "STS, GALVESTON OFFSHORE LTRG AREA",
+  "arrival": "14-02-2023 23:36",
+  "departure": "16-02-2023 15:24",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "508310": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LIGHTERING AREA",
+  "distance_nm": "10.1",
+  "reported": "STS, CORPUS CHRISTI LTRG AREA",
+  "arrival": "07-03-2023 16:30",
+  "departure": "08-03-2023 22:06",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "513032": {
+  "decision": "accept",
+  "port": "C CHRISTI LIGHT",
+  "distance_nm": "29.1",
+  "reported": "STS, CORPUS CHRISTI LIGHTERING AREA",
+  "arrival": "27-03-2023 21:18",
+  "departure": "08-04-2023 19:42",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "518817": {
+  "decision": "accept",
+  "port": "C CHRISTI LIGHT",
+  "distance_nm": "30.8",
+  "reported": "STS, CORPUS CHRISTI LTRG AREA",
+  "arrival": "17-04-2023 14:42",
+  "departure": "20-04-2023 16:42",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "520099": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LIGHTERING AREA",
+  "distance_nm": "8.1",
+  "reported": "STS, CORPUS CHRISTI LTRG AREA",
+  "arrival": "24-04-2023 11:48",
+  "departure": "26-04-2023 16:30",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "521537": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LIGHTERING AREA",
+  "distance_nm": "27.7",
+  "reported": "STS, CORPUS CHRISTI LTRG AREA",
+  "arrival": "28-04-2023 22:00",
+  "departure": "01-05-2023 16:42",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "525555": {
+  "decision": "accept",
+  "port": "C CHRISTI LIGHT",
+  "distance_nm": "26.8",
+  "reported": "STS, CCLZ - ALBORAN",
+  "arrival": "16-05-2023 10:48",
+  "departure": "18-05-2023 00:36",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "528288": {
+  "decision": "accept",
+  "port": "GALVESTON BAY ENTRANCE",
+  "distance_nm": "5.2",
+  "reported": "STS, GOLA - WEDYAN",
+  "arrival": "26-05-2023 06:18",
+  "departure": "28-05-2023 06:48",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "534158": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LZ",
+  "distance_nm": "19.3",
+  "reported": "STS, CCLZ - G.FUTURE",
+  "arrival": "18-06-2023 21:00",
+  "departure": "20-06-2023 01:42",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "535303": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LZ",
+  "distance_nm": "19.3",
+  "reported": "STS, CCLZ - YASA SOUTHERN CROSS",
+  "arrival": "24-06-2023 02:42",
+  "departure": "25-06-2023 23:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "554869": {
+  "decision": "accept",
+  "port": "ICDAS",
+  "distance_nm": "7.1",
+  "reported": "STS, GOLA - BUNKERING",
+  "arrival": "07-09-2023 08:18",
+  "departure": "09-09-2023 01:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "570810": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LIGHTERING AREA",
+  "distance_nm": "8.1",
+  "reported": "STS, CORPUS CHRISTI LZ AREA",
+  "arrival": "08-11-2023 01:06",
+  "departure": "12-11-2023 00:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "572709": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LZ",
+  "distance_nm": "14.6",
+  "reported": "STS, CCLZ",
+  "arrival": "15-11-2023 13:54",
+  "departure": "27-11-2023 01:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "590524": {
+  "decision": "accept",
+  "port": "FREEPORT (USA) LZ",
+  "distance_nm": "6.7",
+  "reported": "STS, GOLA",
+  "arrival": "23-01-2024 07:30",
+  "departure": "24-01-2024 21:18",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "603252": {
+  "decision": "accept",
+  "port": "GALVESTON NO 1 LZ",
+  "distance_nm": "9.4",
+  "reported": "STS, GOLA",
+  "arrival": "03-02-2024 00:30",
+  "departure": "04-02-2024 01:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "604321": {
+  "decision": "accept",
+  "port": "GALVESTON NO 1 LZ",
+  "distance_nm": "11.3",
+  "reported": "STS, GOLA",
+  "arrival": "06-02-2024 22:12",
+  "departure": "10-02-2024 16:18",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "608298": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LZ",
+  "distance_nm": "7.8",
+  "reported": "STS, CCLZ",
+  "arrival": "23-02-2024 19:24",
+  "departure": "24-02-2024 23:24",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "622350": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LZ",
+  "distance_nm": "15.2",
+  "reported": "STS, CORPUS CHRISTI LZ-KIDAN",
+  "arrival": "20-04-2024 18:12",
+  "departure": "23-04-2024 14:36",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "bunker:2024-05-18 15:24:00+00:00": {
+  "decision": "accept",
+  "port": "GALVESTON BAY ENTRANCE",
+  "distance_nm": "12.1",
+  "reported": "GALVESTON FAIRWAY ANCHORAGE",
+  "arrival": "18-05-2024 15:24",
+  "departure": "18-05-2024 15:24",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "635612": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LIGHTERING AREA",
+  "distance_nm": "15.7",
+  "reported": "STS, CORPUS CHRISIT LIGHTERING AREA-LEICESTER",
+  "arrival": "14-06-2024 17:00",
+  "departure": "17-06-2024 02:30",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "637267": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LZ",
+  "distance_nm": "16.3",
+  "reported": "STS, CORPUS CHRISTI LIGHTERING AREA-MARIA A. ANGELCOUSSIS",
+  "arrival": "21-06-2024 18:30",
+  "departure": "24-06-2024 23:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "638797": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LZ",
+  "distance_nm": "17.1",
+  "reported": "STS, CORPUS CHRISTI LIGHTERING AREA-ADVANTAGE VISION",
+  "arrival": "27-06-2024 17:30",
+  "departure": "01-07-2024 15:24",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "656968": {
+  "decision": "accept",
+  "port": "OFFSHORE GALVESTON NO. 1",
+  "distance_nm": "5.9",
+  "reported": "STS, GALVESTON LIGHTERING AREA-MAHARAH",
+  "arrival": "30-07-2024 10:30",
+  "departure": "31-07-2024 23:48",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "bunker:2024-09-19 07:36:00+00:00": {
+  "decision": "accept",
+  "port": "FREEPORT (USA) LZ",
+  "distance_nm": "7.8",
+  "reported": "GALVESTON OFFSHORE LIGHTERING AREA",
+  "arrival": "19-09-2024 07:36",
+  "departure": "19-09-2024 07:36",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "683800": {
+  "decision": "accept",
+  "port": "GALVESTON LIGHT 2",
+  "distance_nm": "5.6",
+  "reported": "STS, GOLA",
+  "arrival": "17-11-2024 04:42",
+  "departure": "22-11-2024 14:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
  }
 }

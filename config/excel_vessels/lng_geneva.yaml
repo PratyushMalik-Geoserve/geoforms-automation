@@ -1,0 +1,40 @@
+# ============================================================================
+#  Excel-ingestion vessel: LNG GENEVA  (LNG carrier, LNG performance-reporting
+#  forms)
+#  The `imo` is matched to the IMO column in an incoming workbook to route the
+#  file to this config.
+# ============================================================================
+
+key: lng_geneva
+imo: "9892133"
+vessel_name: LNG Geneva
+vessel_code: LNGE
+client_name: Geoserve
+
+form_html: "forms/excel_ingestion/GeoPerform-LNG GENEVA.html"
+
+# Form fuelType options this vessel uses (the grades in its workbook's fuel
+# blocks: LSMGO, LNG Diesel). Sheet fuel names resolve to the first of these
+# that matches via mappings/excel/fuel_aliases.yaml: LNG Diesel -> LNG.
+fuel_types: ["LNG", "LSMGO"]
+
+# Excel `Form Identifier` -> form id in this vessel's form HTML (<form id="...">).
+# Add an entry here if this vessel's workbook uses another identifier.
+form_types:
+  Noon At Sea:  NoonReportPerformanceReportingLNGForm
+  Noon In Port: NoonReportPerformanceReportingLNGForm
+  Arrival:      ArrivalNoticePerformanceReportingLNGForm
+  Departure:    DepartureNoticePerformanceReportingLNGForm
+
+# Bunker-sheet rows fill this form id (this workbook has no Bunker sheet).
+bunker_form_type: BunkeringFormForm
+
+# Fixed values written on every report (form field -> value); ignored by a form
+# that lacks the field. Select values must be one of the field's form options.
+# Same LNG settings as Adam LNG / Celsius Gandhinagar. Type of Boil Off is NOT
+# fixed here: it comes per report from the 'NBOG (source flag)' column (Yes ->
+# NBOG, No -> NBOG plus FBOG, blank -> NBOG; see value_maps in
+# mappings/excel/columns.yaml).
+constants:
+  fueloilequivalent: "0.492"                # ESTIMATED LNG ONBOARD - Fuel Oil Equivalent Factor
+  modeofoperation: "Boil Off - Gas Mode"    # MODE OF OPERATION

@@ -16,5 +16,74 @@
   "departure": "30-06-2025 22:00",
   "source": "port_review_2026-10-26.csv",
   "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "502845": {
+  "decision": "accept",
+  "port": "CAMPOS BASIN",
+  "reported": "BRCAW",
+  "arrival": "12-02-2023 14:20",
+  "departure": "14-02-2023 14:20",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "525812": {
+  "decision": "accept",
+  "port": "FPSO P67 (FPSO)",
+  "distance_nm": "6.3",
+  "reported": "FPSO, FPSO P-67",
+  "arrival": "10-05-2023 08:00",
+  "departure": "21-05-2023 01:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "539622": {
+  "decision": "accept",
+  "port": "FPSO P-77 (FPSO)",
+  "distance_nm": "6.2",
+  "reported": "FPSO, FPSO P-74",
+  "arrival": "10-07-2023 13:50",
+  "departure": "10-07-2023 21:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "553426": {
+  "decision": "accept",
+  "port": "FPSO CIDADE DE PARATY",
+  "distance_nm": "8.3",
+  "reported": "FPSO, FPSO GUANABARA",
+  "arrival": "30-08-2023 13:30",
+  "departure": "30-08-2023 19:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "559324": {
+  "decision": "accept",
+  "port": "FPSO GUANABARA",
+  "distance_nm": "6.5",
+  "reported": "FPSO, FPSO PIONEIRO DE LIBRA",
+  "arrival": "24-09-2023 04:30",
+  "departure": "25-09-2023 04:45",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "604017": {
+  "decision": "accept",
+  "port": "FPSO P67 (FPSO)",
+  "distance_nm": "5.5",
+  "reported": "FPSO, FPSO P-70",
+  "arrival": "05-02-2024 20:00",
+  "departure": "10-02-2024 20:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "671597": {
+  "decision": "accept",
+  "port": "FPSO P-74",
+  "distance_nm": "5.6",
+  "reported": "FPSO, FPSO P-71",
+  "arrival": "27-09-2024 08:00",
+  "departure": "27-09-2024 16:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
  }
 }

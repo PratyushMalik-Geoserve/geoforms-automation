@@ -120,6 +120,13 @@ scalars:
   cttwovaportemperature: "CT2 Vapor Temperature (deg. C)"
   ctthreevaportemperature: "CT3 Vapor Temperature (deg. C)"
   ctfourvaportemperature: "CT4 Vapor Temperature (deg. C)"
+  # Newer LNG forms (Gui Ying / LNG Geneva) have one 'CTn Temp (deg. C)' per tank
+  # instead of liquid + vapour. Filled from the LIQUID temperature: the same
+  # workbooks' 'Avg Cargo Temp' equals their 'Average Liquid Temperature'.
+  ctonetemp: "CT1 Liquid Temperature (deg. C)"
+  cttwotemp: "CT2 Liquid Temperature (deg. C)"
+  ctthreetemp: "CT3 Liquid Temperature (deg. C)"
+  ctfourtemp: "CT4 Liquid Temperature (deg. C)"
   # GENERATORS
   generatorone: "Generator 1 Hrs"
   generatoronekwhrs: "Generator 1 KWhrs"

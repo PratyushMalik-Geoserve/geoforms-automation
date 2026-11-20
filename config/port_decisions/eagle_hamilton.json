@@ -129,5 +129,214 @@
   "departure": "31-10-2025 05:36",
   "source": "port_review_2026-10-26.csv",
   "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "500874": {
+  "decision": "accept",
+  "port": "GALVESTON NO 1 LZ",
+  "distance_nm": "6.4",
+  "reported": "STS, GAVESTON OFFSHORE LIGHTERING AREA",
+  "arrival": "07-02-2023 20:30",
+  "departure": "10-02-2023 11:48",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "507520": {
+  "decision": "accept",
+  "port": "GALVESTON NO 2 LZ",
+  "distance_nm": "5.3",
+  "reported": "STS, GOLA EX SHADEN",
+  "arrival": "06-03-2023 13:42",
+  "departure": "07-03-2023 13:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "511578": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LIGHTERING AREA",
+  "distance_nm": "24.7",
+  "reported": "STS, CCLZ - DHT AMAZON",
+  "arrival": "22-03-2023 04:00",
+  "departure": "26-03-2023 15:18",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "513584": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LIGHTERING AREA",
+  "distance_nm": "7.1",
+  "reported": "STS, CCLZ - UNIVERSAL INNOVATOR",
+  "arrival": "31-03-2023 02:06",
+  "departure": "03-04-2023 18:36",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "532458": {
+  "decision": "accept",
+  "port": "GALVESTON LIGHT 2",
+  "distance_nm": "5.1",
+  "reported": "STS, MT NECTAR",
+  "arrival": "13-06-2023 11:00",
+  "departure": "14-06-2023 15:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "535598": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LZ",
+  "distance_nm": "15.5",
+  "reported": "STS, MT BLUE NOVA",
+  "arrival": "24-06-2023 18:30",
+  "departure": "28-06-2023 00:18",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "539651": {
+  "decision": "accept",
+  "port": "GALVESTON EXXON LIGHTERING AREA",
+  "distance_nm": "8",
+  "reported": "STS, MT SEAWAYS SABINE",
+  "arrival": "11-07-2023 08:48",
+  "departure": "12-07-2023 08:30",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "552992": {
+  "decision": "accept",
+  "port": "OFFSHORE GALVESTON NO. 1",
+  "distance_nm": "5.7",
+  "reported": "STS, MT MARAN LUPUS",
+  "arrival": "31-08-2023 07:00",
+  "departure": "01-09-2023 16:48",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "604993": {
+  "decision": "accept",
+  "port": "OFFSHORE GALVESTON NO. 1",
+  "distance_nm": "13.6",
+  "reported": "STS, SPIRIT II",
+  "arrival": "08-02-2024 15:54",
+  "departure": "10-02-2024 21:30",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "607440": {
+  "decision": "accept",
+  "port": "GALVESTON NO 1 LZ",
+  "distance_nm": "8.8",
+  "reported": "STS, NEW ASPIRE",
+  "arrival": "20-02-2024 09:48",
+  "departure": "21-02-2024 11:30",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "bunker:2024-02-24 12:24:00+00:00": {
+  "decision": "accept",
+  "port": "FREEPORT (USA) LZ",
+  "distance_nm": "6.2",
+  "reported": "BRENTHOLMEN",
+  "arrival": "24-02-2024 12:24",
+  "departure": "24-02-2024 12:24",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "616479": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LZ",
+  "distance_nm": "9.1",
+  "reported": "STS, DHT PANTHER",
+  "arrival": "26-03-2024 20:18",
+  "departure": "28-03-2024 17:48",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "629767": {
+  "decision": "accept",
+  "port": "COVENAS OFFSHORE TERMINAL",
+  "reported": "COCOV",
+  "arrival": "21-05-2024 12:12",
+  "departure": "24-05-2024 00:24",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "632919": {
+  "decision": "accept",
+  "port": "GALVESTON LIGHT 2",
+  "distance_nm": "5",
+  "reported": "STS, MINDORO STAR",
+  "arrival": "03-06-2024 10:42",
+  "departure": "08-06-2024 02:24",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "668644": {
+  "decision": "accept",
+  "port": "LOUISIANA OFFSHORE OIL PORT",
+  "distance_nm": "8.4",
+  "reported": "USLO9",
+  "arrival": "14-09-2024 17:30",
+  "departure": "19-09-2024 15:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "672604": {
+  "decision": "accept",
+  "port": "GALVESTON LIGHT 2",
+  "distance_nm": "5.6",
+  "reported": "STS, NORDIC HARRIER",
+  "arrival": "30-09-2024 21:29",
+  "departure": "01-10-2024 21:42",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "674254": {
+  "decision": "accept",
+  "port": "ARANSAS PASS",
+  "distance_nm": "5.7",
+  "reported": "STS, MT ANTIGONE",
+  "arrival": "07-10-2024 17:12",
+  "departure": "11-10-2024 11:18",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "676003": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LZ",
+  "distance_nm": "6.9",
+  "reported": "STS, MT COSFLYING LAKE",
+  "arrival": "15-10-2024 13:24",
+  "departure": "23-10-2024 10:42",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "678096": {
+  "decision": "accept",
+  "port": "OFFSHORE GALVESTON NO. 1",
+  "distance_nm": "5.2",
+  "reported": "STS,  MT ASLAF",
+  "arrival": "23-10-2024 21:00",
+  "departure": "24-10-2024 17:54",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "680086": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LZ",
+  "distance_nm": "7",
+  "reported": "STS, MT MARAN LEO",
+  "arrival": "01-11-2024 19:30",
+  "departure": "02-11-2024 21:48",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "683365": {
+  "decision": "accept",
+  "port": "GALVESTON NO 1 LZ",
+  "distance_nm": "7.5",
+  "reported": "STS, MT PHOENIX JAMNAGAR",
+  "arrival": "15-11-2024 05:48",
+  "departure": "16-11-2024 05:48",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
  }
 }

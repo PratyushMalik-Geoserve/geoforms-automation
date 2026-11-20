@@ -16,5 +16,250 @@
   "departure": "21-10-2026 11:30",
   "source": "port_review_2026-11-05.csv",
   "decided": "2026-11-05T07:19:57+00:00"
+ },
+ "495560": {
+  "decision": "accept",
+  "port": "FPSO GUANABARA",
+  "distance_nm": "7",
+  "reported": "FPSO, FPSO PIONEIRO DE LIBRA",
+  "arrival": "16-01-2023 13:00",
+  "departure": "17-01-2023 13:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "498425": {
+  "decision": "accept",
+  "port": "FPSO SAO VICENTE",
+  "distance_nm": "6.9",
+  "reported": "FPSO, FPSO P-66",
+  "arrival": "22-01-2023 07:11",
+  "departure": "22-01-2023 20:30",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "510969": {
+  "decision": "accept",
+  "port": "FPSO GUANABARA",
+  "distance_nm": "7",
+  "reported": "FPSO, FPSO PIONEIRO DE LIBRA",
+  "arrival": "16-03-2023 23:30",
+  "departure": "18-03-2023 06:15",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "520671": {
+  "decision": "accept",
+  "port": "CAMPOS BASIN",
+  "reported": "BRCAW",
+  "arrival": "24-04-2023 05:00",
+  "departure": "29-04-2023 12:30",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "524231": {
+  "decision": "accept",
+  "port": "CAMPOS BASIN",
+  "reported": "BRCAW",
+  "arrival": "04-05-2023 08:00",
+  "departure": "06-05-2023 07:45",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "524232": {
+  "decision": "accept",
+  "port": "CAMPOS BASIN",
+  "reported": "BRCAW",
+  "arrival": "08-05-2023 20:45",
+  "departure": "09-05-2023 06:29",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "528438": {
+  "decision": "accept",
+  "port": "CIDADE DE ITAGUAI FPSO",
+  "reported": "FPSO, FPSO CIDADE DE ITAGUAI",
+  "arrival": "27-05-2023 10:30",
+  "departure": "27-05-2023 14:45",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "530192": {
+  "decision": "accept",
+  "port": "FPSO P-77",
+  "distance_nm": "7.4",
+  "reported": "FPSO, FPSO GUANABARA",
+  "arrival": "01-06-2023 14:00",
+  "departure": "04-06-2023 03:30",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "590789": {
+  "decision": "accept",
+  "port": "FPSO P67 (FPSO)",
+  "distance_nm": "5.2",
+  "reported": "FPSO, FPSO CIDADE DE ITAGUAI",
+  "arrival": "23-01-2024 02:45",
+  "departure": "27-01-2024 20:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "625915": {
+  "decision": "accept",
+  "port": "FPSO P-76",
+  "reported": "FPSO, FPSO P-76",
+  "arrival": "03-05-2024 17:45",
+  "departure": "03-05-2024 22:59",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "632511": {
+  "decision": "accept",
+  "port": "CIDADE DE PARATY (FPSO)",
+  "distance_nm": "7.2",
+  "reported": "FPSO, FPSO CIDADE DE PARATY",
+  "arrival": "01-06-2024 08:15",
+  "departure": "02-06-2024 13:29",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "636362": {
+  "decision": "accept",
+  "port": "FPSO P-71",
+  "distance_nm": "10.2",
+  "reported": "FPSO, FPSO P-71",
+  "arrival": "16-06-2024 04:15",
+  "departure": "17-06-2024 19:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "637681": {
+  "decision": "accept",
+  "port": "FPSO CIDADE DE ITAGUAI",
+  "distance_nm": "10.8",
+  "reported": "FPSO, FPSO CIDADE DE ITAGUAI",
+  "arrival": "22-06-2024 09:30",
+  "departure": "23-06-2024 10:18",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "639248": {
+  "decision": "accept",
+  "port": "FPSO P69",
+  "distance_nm": "6.4",
+  "reported": "FPSO, FPSO CARIOCA",
+  "arrival": "28-06-2024 05:30",
+  "departure": "29-06-2024 08:15",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "658555": {
+  "decision": "accept",
+  "port": "FPSO GUANABARA",
+  "distance_nm": "5.6",
+  "reported": "FPSO, FPSO PIONEIRO DE LIBRA",
+  "arrival": "02-08-2024 19:30",
+  "departure": "03-08-2024 22:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "662843": {
+  "decision": "accept",
+  "port": "FPSO P-75",
+  "distance_nm": "6.5",
+  "reported": "FPSO, FPSO P-75",
+  "arrival": "20-08-2024 00:00",
+  "departure": "20-08-2024 20:12",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "665028": {
+  "decision": "accept",
+  "port": "FPSO P-71",
+  "distance_nm": "6.8",
+  "reported": "FPSO, FPSO P-75",
+  "arrival": "20-08-2024 20:13",
+  "departure": "21-08-2024 17:30",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "665190": {
+  "decision": "accept",
+  "port": "CIDADE DE ILHA BELA FPSO",
+  "distance_nm": "6.6",
+  "reported": "FPSO, FPSO CDD DE SAO PAULO",
+  "arrival": "31-08-2024 22:00",
+  "departure": "02-09-2024 06:15",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "666202": {
+  "decision": "accept",
+  "port": "FPSO CIDADED DE CAMPOS DOS GOYTACAZES",
+  "distance_nm": "9.8",
+  "reported": "FPSO, FPSO CDD CAMPOS DO GOYTACAZES",
+  "arrival": "03-09-2024 05:15",
+  "departure": "04-09-2024 07:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "673954": {
+  "decision": "accept",
+  "port": "FPSO P-71",
+  "distance_nm": "6.4",
+  "reported": "FPSO, FPSO P-76",
+  "arrival": "25-09-2024 01:45",
+  "departure": "26-09-2024 06:15",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "676234": {
+  "decision": "accept",
+  "port": "FPSO P-71",
+  "distance_nm": "10.2",
+  "reported": "FPSO, FPSO P-71",
+  "arrival": "14-10-2024 21:30",
+  "departure": "16-10-2024 17:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "679000": {
+  "decision": "accept",
+  "port": "FRADE TERMINAL FPSO",
+  "distance_nm": "7.6",
+  "reported": "FPSO, FPSO P-62",
+  "arrival": "28-10-2024 15:00",
+  "departure": "29-10-2024 12:18",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "679605": {
+  "decision": "accept",
+  "port": "FPSO CD CARAGATATUBA",
+  "distance_nm": "7.3",
+  "reported": "FPSO, FPSO CIDADE DE MARICA",
+  "arrival": "30-10-2024 13:00",
+  "departure": "01-11-2024 09:18",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "681194": {
+  "decision": "accept",
+  "port": "DYNAMIC PRODUCER",
+  "distance_nm": "7.4",
+  "reported": "FPSO, FPSO CIDADE DE SAQUAREMA",
+  "arrival": "05-11-2024 06:00",
+  "departure": "05-11-2024 19:30",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "686034": {
+  "decision": "accept",
+  "port": "FRADE TERMINAL FPSO",
+  "distance_nm": "7.6",
+  "reported": "FPSO, FPSO P-54",
+  "arrival": "24-11-2024 08:00",
+  "departure": "25-11-2024 18:59",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
  }
 }

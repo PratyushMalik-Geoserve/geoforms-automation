@@ -25,5 +25,109 @@
   "departure": "02-10-2025 17:00",
   "source": "port_review_2026-10-26.csv",
   "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "518930": {
+  "decision": "accept",
+  "port": "ACU",
+  "distance_nm": "14.2",
+  "reported": "UNSPECIFIED, PORTO DE ACU",
+  "arrival": "15-04-2023 00:00",
+  "departure": "16-04-2023 22:30",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "518931": {
+  "decision": "accept",
+  "port": "FPSO CIDADE DE MARICA",
+  "reported": "FPSO, FPSO MARICA",
+  "arrival": "17-04-2023 14:10",
+  "departure": "17-04-2023 22:59",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "525417": {
+  "decision": "accept",
+  "port": "FPSO P-75",
+  "reported": "FPSO, FPSO-P75",
+  "arrival": "15-05-2023 02:10",
+  "departure": "15-05-2023 03:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "538243": {
+  "decision": "accept",
+  "port": "FPSO P67 (FPSO)",
+  "distance_nm": "7.6",
+  "reported": "FPSO, FPSO-P69",
+  "arrival": "27-06-2023 02:30",
+  "departure": "05-07-2023 23:30",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "564251": {
+  "decision": "accept",
+  "port": "FPSO ALMIRANTE BARROSO",
+  "distance_nm": "6",
+  "reported": "FPSO, FPS P-76",
+  "arrival": "12-10-2023 15:00",
+  "departure": "13-10-2023 18:29",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "565788": {
+  "decision": "accept",
+  "port": "FPSO P-77",
+  "reported": "FPSO, FPSO P-77",
+  "arrival": "18-10-2023 16:45",
+  "departure": "18-10-2023 18:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "570963": {
+  "decision": "accept",
+  "port": "FPSO GUANABARA",
+  "distance_nm": "6.5",
+  "reported": "FPSO, FPSO PIONEIRO DE LIBRA",
+  "arrival": "05-11-2023 22:00",
+  "departure": "07-11-2023 13:59",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "584719": {
+  "decision": "accept",
+  "port": "SAO FRANCISCO DO SUL",
+  "reported": "BRQFS",
+  "arrival": "28-12-2023 16:45",
+  "departure": "29-12-2023 21:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "613980": {
+  "decision": "accept",
+  "port": "CARIOCA (FPSO)",
+  "distance_nm": "6.4",
+  "reported": "FPSO, FPSO CD SAO PAOLO",
+  "arrival": "17-03-2024 08:00",
+  "departure": "18-03-2024 20:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "630973": {
+  "decision": "accept",
+  "port": "FPSO P67",
+  "reported": "FPSO, FPSO P67",
+  "arrival": "25-05-2024 20:00",
+  "departure": "26-05-2024 02:07",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "655946": {
+  "decision": "accept",
+  "port": "FPSO CIDADE DE PARATY",
+  "reported": "FPSO, FPSO CD PARATY",
+  "arrival": "25-07-2024 19:00",
+  "departure": "25-07-2024 21:30",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
  }
 }

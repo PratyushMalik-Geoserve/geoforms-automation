@@ -52,5 +52,33 @@
   "departure": "03-11-2026 12:30",
   "source": "port_review_2026-11-05.csv",
   "decided": "2026-11-05T07:19:57+00:00"
+ },
+ "588598": {
+  "decision": "accept",
+  "port": "SAO FRANCISCO DO SUL",
+  "reported": "BRQFS",
+  "arrival": "15-01-2024 21:30",
+  "departure": "17-01-2024 02:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "604939": {
+  "decision": "accept",
+  "port": "FPSO CIDADE DE PARATY",
+  "distance_nm": "5",
+  "reported": "FPSO, CIDADE ANGRA DOS REIS",
+  "arrival": "06-02-2024 01:00",
+  "departure": "07-02-2024 02:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "621328": {
+  "decision": "accept",
+  "port": "FPSO P-70",
+  "reported": "FPSO, FPSO P-70",
+  "arrival": "15-04-2024 19:00",
+  "departure": "16-04-2024 04:30",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
  }
 }

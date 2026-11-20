@@ -7,5 +7,54 @@
   "departure": "18-04-2025 02:30",
   "source": "port_review_2026-10-26.csv",
   "decided": "2026-10-26T16:16:46+00:00"
+ },
+ "bunker:2026-11-06 15:00:00+00:00": {
+  "decision": "accept",
+  "port": "CORPUS CHRISTI LIGHTERING AREA",
+  "reported": "CORPUS CHRISTI LIGHTERING AREA",
+  "arrival": "06-11-2026 15:00",
+  "departure": "06-11-2026 15:00",
+  "source": "port_review_2026-11-10.csv",
+  "decided": "2026-11-10T19:10:12+00:00"
+ },
+ "860654": {
+  "decision": "accept",
+  "port": "GALVESTON LIGHT 1",
+  "distance_nm": "5",
+  "reported": "GALVESTON OFFSHORE LIGHTERING AREA (STS)",
+  "arrival": "07-11-2026 16:30",
+  "departure": "09-11-2026 10:00",
+  "source": "port_review_2026-11-13.csv",
+  "decided": "2026-11-13T12:32:03+00:00"
+ },
+ "514237": {
+  "decision": "accept",
+  "port": "KIKEH MARINE TERMINAL",
+  "distance_nm": "5.4",
+  "reported": "STS, KIKEH TERMINAL",
+  "arrival": "01-04-2023 14:00",
+  "departure": "03-04-2023 01:42",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "591595": {
+  "decision": "accept",
+  "port": "KIKEH MARINE TERMINAL",
+  "distance_nm": "11.7",
+  "reported": "STS, STS WITH STBL GAMALAMA AT PORT DICKSON",
+  "arrival": "27-01-2024 14:00",
+  "departure": "29-01-2024 03:54",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "627191": {
+  "decision": "accept",
+  "port": "TUNGPRONG PORT",
+  "distance_nm": "24.2",
+  "reported": "STS, NIPAH",
+  "arrival": "10-05-2024 18:36",
+  "departure": "14-05-2024 04:00",
+  "source": "port_review_2026-11-16.csv",
+  "decided": "2026-11-16T17:39:57+00:00"
  }
 }

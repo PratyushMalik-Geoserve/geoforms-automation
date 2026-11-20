@@ -402,6 +402,25 @@ def _utc_dt(row: dict) -> datetime | None:
     return T._parse_dt(row.get("UniversalTimeCoordinated")) or T._parse_dt(row.get("LocalTime"))
 
 
+def _pos_at(rows: list[dict], t: datetime | None) -> tuple[float, float] | None:
+    """(Latitude, Longitude) in radians of the last row (rows sorted by LocalTime)
+    at or before `t` that carries a position: where the vessel was when an event
+    began (its start position)."""
+    if t is None:
+        return None
+    best = None
+    for r in rows:
+        rt = _local_dt(r)
+        if rt is None:
+            continue
+        if rt > t:
+            break
+        lat, lon = _num(r, "Latitude"), _num(r, "Longitude")
+        if lat is not None and lon is not None:
+            best = (lat, lon)
+    return best
+
+
 def _rob_at(rows: list[dict], t: datetime | None, col: str) -> float | None:
     """Raw ROB of `col` at time `t` = the last row (rows sorted by LocalTime) at or
     before t with a non-empty value. ROB is a step reading recorded per row, so
@@ -602,6 +621,12 @@ def aggregate_report(report_row: dict, all_rows: list[dict],
                 obs_distance=(((_num(ev_row, "DistanceOverGround") or 0) / 1852.0) or None) if ev_row else None,
                 duration_h=round((b - a).total_seconds() / 3600.0, 2),
             )
+            # start position = the last fix at/before the event began (only for a
+            # logged event, like the end position)
+            start = _pos_at(rows, a) if ev_row else None
+            if start:
+                ev.start_lat = T.radians_to_lat(start[0], style="dms")
+                ev.start_lon = T.radians_to_lon(start[1], style="dms")
             acc = _prorated(a, b)
             # One fuel row PER fuel type, each with its ROB start/end (the
             # logabstract ROB readings at the event's boundaries, kg -> MT) — shown

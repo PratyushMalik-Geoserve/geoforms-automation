@@ -40,29 +40,15 @@ fields:
     note: "Estimated Time of Departure. Column exists; empty in the sample window."
 
 tables:
-  # Bunker ROB by fuel grade. Two form tables — one for At Sea, one for In Port
-  # — gated on the report location so only the relevant one is populated.
-  # VERIFY the fuel grades and the consumption columns against your vessel's
-  # actual fuel configuration (operatingmaterials / fuels extracts).
-  atseabunkerrobdetails:
-    builder: bunker_rob
-    when: {column: SystemCondition, equals: Sea}
-    rob_unit: kg
-    fuels:
-      - {fuelType: "VLSFO", rob: TotalHfoRob, me: MeVlsHfoConsumptionMass, ae: AeVlsHfoConsumptionMass, boiler: BoilerVslHfoConsumptionMass}
-      - {fuelType: "LSMGO", rob: TotalMdoMgoRob, me: MeVlsMdoMgoConsumptionMass, ae: AeVlsMdoMgoConsumptionMass}
-  inportbunkerrobdetails:
-    builder: bunker_rob
-    when: {column: SystemCondition, equals: Port}
-    rob_unit: kg
-    fuels:
-      - {fuelType: "VLSFO", rob: TotalHfoRob, me: MeVlsHfoConsumptionMass, ae: AeVlsHfoConsumptionMass, boiler: BoilerVslHfoConsumptionMass}
-      - {fuelType: "LSMGO", rob: TotalMdoMgoRob, me: MeVlsMdoMgoConsumptionMass, ae: AeVlsMdoMgoConsumptionMass}
+  # The bunker-ROB / event-ROB / fuel-changeover tables are NOT configured here:
+  # the builder fills them from the window aggregation (geoforms/aggregate.py
+  # FUEL_SPEC, grade-TOTAL columns per consumer), which overrides any table
+  # config. Fuel grades are labelled from the vessel's `bunker_fuel_types`.
 
-  # Not mapped yet (entered by hand or need voyage/next-port data). They emit
-  # nothing until you wire them up:
-  upcomingPorts: {builder: manual}
+  # Upcoming port = the report's Destination (matched to the ports master, else
+  # no table), ETA in destination local time (Eta + UtcOffsetEta), distance to go
+  # (m -> nm) and intended speed (m/s -> kn): geoforms/enrich.py upcoming_ports().
+  # An in-port noon whose destination is its own port gets no table.
+  upcomingPorts: {builder: upcoming_ports}
+  # No source (planned ROB on arrival / max intake): left for the crew.
   expectedrobandintake: {builder: manual}
-  fuelchangeoverrob: {builder: manual}
-  atseaeventrobdetails: {builder: manual}
-  inporteventrobdetails: {builder: manual}

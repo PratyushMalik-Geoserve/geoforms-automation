@@ -23,9 +23,15 @@ Mapping entry forms (all valid):
       source: [LocalTime, UniversalTimeCoordinated]
       transform: iso_datetime_from_local_utc
 
+    # a second source tried when the first gives no value
+    swelldirection:
+      source: SwellDirection
+      transform: radians_to_degrees
+      fallback: {source: Weather.Swell1WaveDir, table: eventdata, transform: radians_to_degrees}
+
 Reserved keys on a full entry: source, const, transform, note, verify, default,
-table (from). Everything else (precision, factor, by, values, ...) is passed to
-the transform as keyword arguments.
+table (from), fallback. Everything else (precision, factor, by, values, ...) is
+passed to the transform as keyword arguments.
 """
 from __future__ import annotations
 
@@ -37,7 +43,7 @@ import yaml
 
 from .config import REPO_ROOT
 
-_RESERVED = {"source", "const", "transform", "note", "verify", "default", "table"}
+_RESERVED = {"source", "const", "transform", "note", "verify", "default", "table", "fallback"}
 
 
 @dataclass
@@ -52,6 +58,7 @@ class FieldMapping:
     note: str = ""
     verify: bool = False
     table: str | None = None           # override which CSV table to read source from
+    fallback: "FieldMapping | None" = None   # tried when this entry yields no value
 
 
 @dataclass
@@ -94,6 +101,7 @@ def _parse_entry(name: str, spec: Any) -> FieldMapping:
             note=spec.get("note", ""),
             verify=bool(spec.get("verify", False)),
             table=spec.get("table"),
+            fallback=(_parse_entry(name, spec["fallback"]) if spec.get("fallback") else None),
         )
     raise ValueError(f"Bad mapping entry for '{name}': {spec!r}")
 

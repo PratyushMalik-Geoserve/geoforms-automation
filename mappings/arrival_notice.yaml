@@ -27,14 +27,7 @@ fields:
   # milesinseca: {source: <ECA miles column>, transform: meters_to_nm}
 
 tables:
-  atseabunkerrobdetails:
-    builder: bunker_rob
-    rob_unit: kg
-    # Consumption reads the grade-TOTAL column per consumer (MeHfoConsumptionMass,
-    # not MeVlsHfoConsumptionMass) so the single configured grade never misses fuel
-    # burned under another sulphur grade.
-    fuels:
-      - {fuelType: "VLSFO", rob: TotalHfoRob, me: MeHfoConsumptionMass, ae: AeHfoConsumptionMass, boiler: BoilerHfoConsumptionMass}
-      - {fuelType: "LSMGO", rob: TotalMdoMgoRob, me: MeMdoMgoConsumptionMass, ae: AeMdoMgoConsumptionMass}
-  fuelchangeoverrob: {builder: manual}
-  atseaeventrobdetails: {builder: manual}
+  # The bunker-ROB / event-ROB / fuel-changeover tables are NOT configured here:
+  # the builder fills them from the window aggregation (geoforms/aggregate.py
+  # FUEL_SPEC, grade-TOTAL columns per consumer), which overrides any table
+  # config. Fuel grades are labelled from the vessel's `bunker_fuel_types`.

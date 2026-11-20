@@ -312,6 +312,71 @@ def degrees_normalize(value: Any, precision: int | None = 1, **_) -> str | None:
 
 
 # --------------------------------------------------------------------------- #
+# Weather scales
+# --------------------------------------------------------------------------- #
+@register("ms_to_beaufort")
+def ms_to_beaufort(value: Any, **_) -> str | None:
+    """Wind speed (m/s) -> Beaufort force 0..12, as a plain number string.
+
+    The source's Weather.WindSpeedBft (and logabstract WindForce) is NOT a force
+    number: it is the m/s wind speed of the crew's Beaufort class, generated with
+    the WMO relation v = 0.836 * B**1.5 (every stored value is exactly that: 4.344
+    -> B3, 6.688 -> B4, 12.29 -> B6). Inverting the relation returns the crew's
+    force exactly; any other speed lands in its standard band."""
+    v = _to_float(value)
+    if v is None or v < 0:
+        return None
+    b = round((v / 0.836) ** (2.0 / 3.0))
+    return str(max(0, min(12, b)))
+
+
+# Douglas sea scale: (upper wave-height limit in m, degree). Wind-sea height.
+_DOUGLAS_SEA = ((0.0, 0), (0.1, 1), (0.5, 2), (1.25, 3), (2.5, 4), (4.0, 5),
+                (6.0, 6), (9.0, 7), (14.0, 8))
+
+
+@register("douglas_sea_state")
+def douglas_sea_state(value: Any, **_) -> str | None:
+    """Wind-wave height (m) -> Douglas sea state 0..9 (0 calm-glassy, 3 slight,
+    4 moderate, 5 rough ... 9 phenomenal), as a plain number string."""
+    h = _to_float(value)
+    if h is None or h < 0:
+        return None
+    for upper, deg in _DOUGLAS_SEA:
+        if h <= upper:
+            return str(deg)
+    return "9"
+
+
+@register("swell_code")
+def swell_code(value: Any, **_) -> str | None:
+    """[swell height m, swell period s] -> Douglas swell code 0..8, as a plain
+    number string.
+
+    Height: low < 2 m, moderate 2-4 m, heavy > 4 m. Length from the deep-water
+    wavelength L = g*T^2/(2*pi) (about 1.56*T^2): short < 100 m (T < 8.0 s),
+    average 100-200 m, long > 200 m (T > 11.3 s). Codes: 1 low short/average,
+    2 low long, 3/4/5 moderate short/average/long, 6/7/8 heavy short/average/long.
+    Height 0 -> 0 (no swell). The length needs the period, so a swell without one
+    is left blank; 9 (confused swell) is never derived."""
+    if not isinstance(value, (list, tuple)):
+        value = [value, None]
+    h, t = (_to_float(x) for x in (list(value) + [None, None])[:2])
+    if h is None or h < 0:
+        return None
+    if h == 0:
+        return "0"
+    if t is None or t <= 0:
+        return None
+    wavelength = 9.80665 * t * t / (2 * math.pi)
+    length = 0 if wavelength < 100 else (1 if wavelength <= 200 else 2)  # short/avg/long
+    if h < 2.0:
+        return "2" if length == 2 else "1"
+    base = 3 if h <= 4.0 else 6
+    return str(base + length)
+
+
+# --------------------------------------------------------------------------- #
 # Latitude / Longitude:  decimal degrees -> DD MM' SS" H  (the form's format)
 # --------------------------------------------------------------------------- #
 def _dms(dec: float, degree_width: int) -> tuple[int, int, int, float]:

@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import classification as C
-from . import portcalls, speedorder
+from . import enrich, portcalls, speedorder
 from . import transforms as T
 from .aggregate import (aggregate_report, changeover_labels, collect_cargo_ops,
                         collect_changeovers, fuel_spec_for, to_form_tables)
@@ -146,6 +146,8 @@ def _resolve_value(fm: FieldMapping, ftype: str, row: dict, store: Datastore,
     raw = _get_source(fm, row, store, ship_id, eventdata)
     tname = fm.transform or _AUTO_TRANSFORM.get(ftype, "identity")
     val = T.apply_transform(tname, raw, fm.params)
+    if T.is_empty(val) and fm.fallback is not None:
+        val = _resolve_value(fm.fallback, ftype, row, store, ship_id, eventdata)
     if T.is_empty(val) and fm.default is not None:
         return fm.default
     return None if T.is_empty(val) else val
@@ -493,6 +495,33 @@ def build_form_object(
             elif osp.knots is not None:
                 fo["cpspeed"] = osp.knots
 
+    # 3h. Values recorded on OTHER rows of the report's window (enrich.py): a
+    # departure's fresh water / sludge / bilge / IGS / shore power / SBE come from
+    # the Departure event before the start of sea passage; an arrival's heading /
+    # sludge / bilge from the last reading before the end of sea passage.
+    if mapping.source_table == "logabstractentries":
+        if _src_sorted is None:
+            _src_sorted = sorted(store.rows(mapping.source_table),
+                                 key=lambda r: (str(r.get("LocalTime", "")), str(r.get("SortNumber", ""))))
+
+        def _resolve_other(fm: FieldMapping, ftype: str, other: dict):
+            uses_blob = fm.table == "eventdata" or (fm.fallback and fm.fallback.table == "eventdata")
+            ed = enrich.event_data(store, other) if uses_blob else None
+            try:
+                return _resolve_value(fm, ftype, other, store, vessel.ship_id, ed)
+            except Exception:
+                return None
+
+        filled += len(enrich.fill_from_window(fo, spec, mapping, row, _src_sorted, _resolve_other))
+
+        # 3i. Main-engine gauge readings from the EnginePerformanceStatus event
+        # logged at (within an hour of) the report.
+        if any(f in spec.fields for f in ("scavengeairpressuremmwg", "metchrgrrpm", "metorque")):
+            for name, val in enrich.engine_performance(row, store).items():
+                if name in spec.fields and name not in fo:
+                    fo[name] = val
+                    filled += 1
+
     # 4. tables.
     tables_filled: dict[str, int] = {}
     for tname, cfg in mapping.tables.items():
@@ -503,7 +532,13 @@ def build_form_object(
         builder = cfg.get("builder", "manual")
         params = {k: v for k, v in cfg.items() if k not in ("builder", "when")}
         try:
-            rows = build_table(builder, row, params)
+            # builders that need the store / the whole row list (enrich.py)
+            if builder == "upcoming_ports":
+                rows = enrich.upcoming_ports(row, store, fo.get("port"))
+            elif builder == "berthing_details":
+                rows = enrich.berthing_details(row, _src_sorted or [], store)
+            else:
+                rows = build_table(builder, row, params)
         except Exception as e:
             warnings.append(f"table '{tname}': {e}")
             continue

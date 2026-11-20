@@ -38,21 +38,19 @@ fields:
   sbeengineatberth:
     source: [StandByEngineLocal, StandByEngineUTC]
     transform: iso_datetime_from_local_utc
-    verify: true
-    note: "SBE (stand-by engine) at berth. Empty in sample."
+    note: "SBE (stand-by engine) at berth. Recorded on the Departure (unberthing) event, which the builder reads (enrich.fill_from_window)."
 
 tables:
-  inportbunkerrobdetails:
-    builder: bunker_rob
-    rob_unit: kg
-    # Consumption reads the grade-TOTAL column per consumer (MeHfoConsumptionMass,
-    # not MeVlsHfoConsumptionMass) so the single configured grade never misses fuel
-    # burned under another sulphur grade.
-    fuels:
-      - {fuelType: "VLSFO", rob: TotalHfoRob, me: MeHfoConsumptionMass, ae: AeHfoConsumptionMass, boiler: BoilerHfoConsumptionMass}
-      - {fuelType: "LSMGO", rob: TotalMdoMgoRob, me: MeMdoMgoConsumptionMass, ae: AeMdoMgoConsumptionMass}
-  upcomingPorts: {builder: manual}
+  # The bunker-ROB / event-ROB / fuel-changeover tables are NOT configured here:
+  # the builder fills them from the window aggregation (geoforms/aggregate.py
+  # FUEL_SPEC, grade-TOTAL columns per consumer), which overrides any table
+  # config. Fuel grades are labelled from the vessel's `bunker_fuel_types`.
+
+  # Next port from the start-of-sea-passage row (see noon_report.yaml).
+  upcomingPorts: {builder: upcoming_ports}
+  # The port call just ending: first line ashore + terminal/berth text from the
+  # berthing (Arrival) event, all clear berth = the unberthing (Departure) event's
+  # last line off, tugs from NoOfTugs. No all-fast time in the source.
+  berthingdetails: {builder: berthing_details}
+  # No source (planned ROB on arrival / max intake): left for the crew.
   expectedrobandintake: {builder: manual}
-  berthingdetails: {builder: manual}
-  fuelchangeoverrob: {builder: manual}
-  inporteventrobdetails: {builder: manual}

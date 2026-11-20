@@ -802,6 +802,12 @@ def run_new_reports(
                 overrides = {"bdnbiofuel": bio_rows, "port": port, "_hold_reason": port_why}
                 if reporttime:
                     overrides["reporttime"] = reporttime
+                # voyage number: the Bunkering event's VoyageName, digits kept
+                # verbatim like the noon/arrival/departure ('02762CPZ-2' -> '02762')
+                from .transforms import extract_digits
+                voy = extract_digits(ev.get("VoyageName")) if ev else None
+                if voy:
+                    overrides["voyagenumber"] = voy
                 overrides.update(_bunker_details(store, ev))
                 stem = "bunker_" + key_time[:16].replace(":", "").replace(" ", "T")
                 src = frs + ([ev] if ev is not None else [])

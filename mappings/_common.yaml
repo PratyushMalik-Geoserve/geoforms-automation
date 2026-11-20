@@ -92,15 +92,13 @@ fields:
     transform: scale
     factor: 60
     precision: 1
-    verify: true
-    note: "rev/s -> rev/min? Confirm the unit of MeAverageRotationalSpeed."
+    note: "rev/s -> rev/min (x60). Confirmed: 0.97 rev/s median = 58 rpm, matching PropellerOperations.AverageRPM."
   mainenginekwhrs:
     source: MeWork
     transform: divide
     by: 3600000
     precision: 1
-    verify: true
-    note: "Joules -> kWh (/3.6e6). Confirm MeWork units."
+    note: "Joules -> kWh (/3.6e6). Confirmed: MeWork = MePower(W) x DurationSinceLastReport(s) exactly."
   averagekw:
     source: MePower
     transform: divide
@@ -133,7 +131,7 @@ fields:
     transform: round
     precision: 1
     verify: true
-    note: "Column exists; empty in the sample window (fills when the extract carries it)."
+    note: "Never populated on the Eagle fleet (Nov 2024 - Oct 2026); fills if the source starts carrying it."
   heading:
     source: GeneralCourse
     transform: radians_to_degrees
@@ -156,10 +154,32 @@ fields:
     note: "kg -> MT. Vessel constant; only on cargo-op rows, so the builder carries it forward."
 
   # ---- TECHNICAL PARAMETERS (lube oils / sludge / bilge from the extract) --
-  robhightbncylinderoilltr: {source: MeCylinderOilHSRob, note: "litres; empty in the current extract (no HS cylinder-oil ROB recorded)."}
-  roblowtbncylinderoilltr:  {source: MeCylinderOilLSRob, note: "litres."}
-  robmecrankcaseluboil:     {source: MeCirculatingOilRob, verify: true}
-  robaeluboilltr:           {source: AeCirculatingOilRob, verify: true}
+  # Lube-oil ROBs are in CUBIC METRES in the source (bunkered lots 4-47; cylinder
+  # oil falls 0.08-0.2 per day at ~6 MW), and the form fields are LITRES: x1000.
+  robhightbncylinderoilltr:
+    source: MeCylinderOilHSRob
+    transform: scale
+    factor: 1000
+    precision: 0
+    note: "m3 -> litres (x1000). HS cylinder oil is recorded on 6 of 10 vessels."
+  roblowtbncylinderoilltr:
+    source: MeCylinderOilLSRob
+    transform: scale
+    factor: 1000
+    precision: 0
+    note: "m3 -> litres (x1000)."
+  robmecrankcaseluboil:
+    source: MeCirculatingOilRob
+    transform: scale
+    factor: 1000
+    precision: 0
+    note: "ME system (crankcase) oil, m3 -> litres (x1000)."
+  robaeluboilltr:
+    source: AeCirculatingOilRob
+    transform: scale
+    factor: 1000
+    precision: 0
+    note: "A/E lube oil, m3 -> litres (x1000)."
   totalsludgetankrobcubm:   {source: SludgeRob, note: "m3."}
   aeseaload:
     source: EngineOperations
@@ -181,17 +201,23 @@ fields:
     precision: 1
     verify: true
     note: "Filling ratio 0..1 -> % of max."
-  # The following are engine-room gauge readings, typically crew-entered and
-  # absent from the silver extract. Uncomment + bind if your extract has them:
-  # metorque: MeTorque
-  # metchrgrrpm: MeTurbochargerRpm
-  # meaircoolerairtempindegc: ...
-  # fueltempatflowmeter: ...
-  # sterntubelublosttosealtr: SterntubeLubricationOilRob
+  # Main-engine gauge readings (scavengeairpressuremmwg, meaircoolerairtempoutdegc,
+  # meaircoolerwatertempin, metorque, metchrgrrpm, egbexhgastempin,
+  # dropafteraircooler) are NOT bound here: the builder fills them from the
+  # EnginePerformanceStatus event logged at (within 1 h of) the report -
+  # geoforms/enrich.py engine_performance(). No source exists for the air cooler
+  # air temp-in / water temp-out, EGB exhaust temp-out, fuel temp at flowmeter or
+  # stern tube oil lost to sea (SterntubeLubricationOilRob is a ROB, not a loss).
+  #
+  # Departure / arrival rows lack some of the fields in this file; the builder
+  # takes them from the other rows of the report's window
+  # (enrich.fill_from_window): departure fresh water / sludge / bilge / IGS /
+  # shore power / SBE, arrival heading / sludge / bilge.
 
   # ---- WEATHER (from eventreports.EventReportData.Weather — richer than the
   #      flat log abstract; joins via EventId). Units: temps in KELVIN, pressure
-  #      in PASCAL, WindDir in RADIANS, WindSpeedBft already in Beaufort. --------
+  #      in PASCAL, directions in RADIANS, heights in METRES. WindSpeedBft is NOT
+  #      a Beaufort number: it is the m/s speed of the crew's Beaufort class. ---
   airtemp:
     source: Weather.AirTemperature
     table: eventdata
@@ -210,9 +236,8 @@ fields:
   mainwindforce:
     source: Weather.WindSpeedBft
     table: eventdata
-    transform: round
-    precision: 0
-    note: "Already Beaufort; snapped to the 00..12 options."
+    transform: ms_to_beaufort
+    note: "m/s -> Beaufort force (inverse of v = 0.836*B^1.5; 4.344 -> 3, 6.688 -> 4), snapped to the 00..12 options."
   winddirection:
     source: Weather.WindDir
     table: eventdata
@@ -224,24 +249,39 @@ fields:
     transform: round
     precision: 1
     note: "Wind-driven sea height (m)."
+  # Sea state: Douglas sea scale degree from the wind-sea height (DERIVED; the
+  # source has no sea-state code).
+  mainseastate:
+    source: Weather.WindWaveHeight
+    table: eventdata
+    transform: douglas_sea_state
+    note: "Wind-wave height (m) -> Douglas sea state 0..9 (derived), snapped to the options."
   # Swell from the flat logabstract columns (SwellDirection is radians, like the
-  # other directions). Both are empty in the current extract, so they come through
-  # blank until the source populates them; the bindings are ready for when it does.
+  # other directions), falling back to the event's Weather.Swell1* values, which
+  # are filled more often. Reported on a minority of noons (mostly Halifax,
+  # Hamilton, Hanover, Lyon, Paraiso); blank when the crew left it empty.
   swelldirection:
     source: SwellDirection
     transform: radians_to_degrees
-    note: "radians -> degrees, snapped to the compass options. Empty in the current extract."
+    fallback: {source: Weather.Swell1WaveDir, table: eventdata, transform: radians_to_degrees}
+    note: "radians -> degrees, snapped to the compass options."
   swellheight:
     source: SwellHeight
     transform: round
     precision: 1
-    note: "Swell height (m). Empty in the current extract."
-  # Still crew-entered / null in the sample: mainseastate, seadirection.
+    fallback: {source: Weather.Swell1WaveHeight, table: eventdata, transform: round, precision: 1}
+    note: "Swell height (m)."
+  swell:
+    source: [Weather.Swell1WaveHeight, Weather.Swell1WavePeriod]
+    table: eventdata
+    transform: swell_code
+    note: "Douglas swell code from height (low <2 m, moderate 2-4, heavy >4) and period (length short/average/long); derived. Blank without a period."
+  # seadirection: no source (WindWaveDir is never filled) -> left for the crew.
 
   # ---- SLOPS AND FRESH WATER ---------------------------------------------
   freshwaterrob: {source: FreshWaterRob, transform: round, precision: 2, note: "already MT."}
   dailyfwproduction: {source: FreshWaterProduced, transform: round, precision: 2}
-  freshwaterreceived: {source: FreshWaterBunkered, transform: round, precision: 2, verify: true}
+  freshwaterreceived: {source: FreshWaterBunkered, transform: round, precision: 2, note: "MT; only on the in-port rows where water was received."}
   freshwaterconsumed:
     source:
       - FreshWaterConsumptionDrinking
@@ -251,14 +291,13 @@ fields:
     transform: sum
     precision: 2
     note: "Sum of the fresh-water consumption categories."
-  slopsrob: {source: SlopRob, transform: round, precision: 2, verify: true}
+  slopsrob: {source: SlopRob, transform: round, precision: 2, note: "m3; almost never recorded (7 rows, one vessel). No slops water/oil split in the source."}
 
   # ---- IGS / HEATING / CLEANING ------------------------------------------
   igsrunninghours:
     source: InertGasGeneratorOperatingHours
     transform: seconds_to_hours
-    verify: true
-    note: "seconds -> hours (populated in port). Tank heating/cleaning hours+counts stay crew-entered."
+    note: "seconds -> hours (populated in port). Tank heating/cleaning hours+counts have no source and stay crew-entered."
 
   # ---- SHORE-SIDE ELECTRICITY (AT BERTH) — noon & departure forms ---------
   shoreelectricitykwhrs:
@@ -267,12 +306,11 @@ fields:
     by: 3600000
     precision: 1
     verify: true
-    note: "Assumed Joules -> kWh (/3.6e6), like MeWork. Empty in the sample; confirm units. Use identity if already kWh."
+    note: "Assumed Joules -> kWh (/3.6e6), like MeWork. ShorePowerWork is never populated on the Eagle fleet, so this stays blank."
   shoreelectricityrunninghrs:
     source: ShorePowerDuration
     transform: seconds_to_hours
-    verify: true
-    note: "seconds -> hours. Empty in the sample (only on shore power in port)."
+    note: "seconds -> hours. Only on in-port rows while on shore power (rare)."
 
   # ---- MASTER'S NAME ------------------------------------------------------
   # Filled from the officers extract (Rank == Master) when present, else from

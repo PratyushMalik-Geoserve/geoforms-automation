@@ -1,486 +1,513 @@
-# Field coverage checklist - EAGLE PASSOS
+# Field coverage checklist - Eagle fleet (API vessels)
 
-Auto-generated (`python tools/field_checklist.py`). Legend: `[x]` covered, `[ ]` not mapped.
-`(data)` = from a CSV column | `(const)` = fixed value | `(auto)` = filled from the HTML / officers | `(table)` = nested-table builder | `(stub)` = table placeholder (emits nothing yet).
+Auto-generated 2026-11-13 by `python tools/field_checklist.py`. Do not edit by hand.
 
-Unmapped reason categories: **A** = wireable now (data present) | **B** = column exists but empty in this data window | **C** = not in the extract / crew-entered.
+Field list from the EAGLE PASSOS form HTML (the Eagle forms share one template).
+Fill % = share of forms where the field has a value, measured by rebuilding a random sample of reports from 2025-01-01 on (40 per vessel per report type, all 10 Eagle vessels; noon 400, arrival 400, departure 400 forms) with the current code, in memory. Bunker % is counted from the 196 bunker forms already generated in output/ (built before the bunker voyage-number change).
+
+Legend: `[x]` filled by the pipeline | `[ ]` left blank for the crew / analyst.
+Sources: `map` = mappings/*.yaml binding (`eventdata:` = the linked EventReportData blob) | `code` = set by the builder | `const` = fixed value | `auto` = form HTML metadata.
+Blank-field reasons: **N** = no source in the API data (checked against the two-year Eagle archive) | **E** = the source has the field but it is (almost) never populated | **H** = on hold, data exists but waiting on a decision.
 
 
-## NOON  (NoonReportForm) - 115 fields
+## Summary
+
+| Report | Fields | Filled by pipeline | Left blank | N (no source) | E (never populated) | H (on hold) |
+|---|---|---|---|---|---|---|
+| noon | 113 | 89 | 24 | 21 | 0 | 3 |
+| arrival | 107 | 83 | 24 | 20 | 0 | 4 |
+| departure | 91 | 73 | 18 | 16 | 0 | 2 |
+| bunker | 24 | 16 | 8 | 0 | 7 | 1 |
+
+## NOON  (NoonReportForm) - 113 fields
 
 
 **Vessel**
 
-- [x] `imo` (auto: from form HTML)
-- [x] `vesselName` (auto: from form HTML)
-- [x] `vesselCode` (auto: from form HTML)
-- [x] `formIdentifier` (auto: from form HTML)
-- [x] `refId` (auto: from form HTML)
-- [x] `clientIds` (auto: from form HTML)
-- [x] `principalId` (auto: from form HTML)
-- [x] `isBarge` (auto: from form HTML)
-- [x] `clientName` (auto: from form HTML)
+- [x] `imo` [text] - auto: form HTML - **100%**
+- [x] `vesselName` [text] - auto: form HTML - **100%**
+- [x] `vesselCode` [text] - auto: form HTML - **100%**
+- [x] `formIdentifier` [text] - auto: form HTML - **100%**
+- [x] `refId` [text] - auto: form HTML - **100%**
+- [x] `clientIds` [text] - auto: form HTML - **100%**
+- [x] `principalId` [text] - auto: form HTML - **100%**
+- [x] `isBarge` [text] - auto: form HTML - **100%**
+- [x] `clientName` [text] - auto: form HTML - **100%**
 
 **VOYAGE**
 
-- [x] `voyagenumber` (data: VoyageName -> extract_digits)
-- [x] `location` (data: SystemCondition -> map_values)
-- [x] `reporttime` (data: LocalTime, UniversalTimeCoordinated -> iso_datetime_from_local_utc)
-- [x] `latitude` (data: Latitude -> decimal_deg_to_lat)
-- [x] `longitude` (data: Longitude -> decimal_deg_to_lon)
-- [x] `vesselcondition` (data: VoyageStage -> map_values)
-- [x] `mainremarks` (data: Remarks -> auto)
-- [x] `port` (data: PortName -> auto)
-- [x] `portetd` (data: EtdEts -> iso_datetime)
-- [x] `withiniceedge` (data: IsInIceConditions -> bool_to_yesno)
-- [x] `refugeportcall` (const: 'No')
-- [x] `stsoperation` (const: 'No')
-- [ ] `stslocation` [select] - **C**: only relevant if STS Operation = Yes; crew-entered
-- [ ] `upcomingPorts` (table stub - emits nothing yet)
-- [ ] `expectedrobandintake` (table stub - emits nothing yet)
+- [x] `voyagenumber` [integer] - map: VoyageName -> extract_digits - **100%**
+- [x] `location` [select] - map: EventType -> map_values - **100%**
+- [x] `reporttime` [datetime] - map: LocalTime, UniversalTimeCoordinated -> iso_datetime_from_local_utc - **100%**
+- [x] `latitude` [text] - map: Latitude -> radians_to_lat; code: in-port carry-forward of the last report's fix - **100%**
+- [x] `longitude` [text] - map: Longitude -> radians_to_lon; code: in-port carry-forward of the last report's fix - **100%**
+- [x] `vesselcondition` [select] - map: VoyageStage -> map_values; code: overridden from cargo onboard (> 1,000 MT = Laden) - **100%**
+- [x] `mainremarks` [textarea] - map: Remarks -> auto - **16%**
+- [x] `port` [select] - code: current port call matched to the ports master (code / name / position / port review); blank at sea - **68%**
+- [x] `portetd` [datetime] - map: EtdEts -> iso_datetime _(verify: unit/column still unconfirmed)_ - note: EtdEts is on about a quarter of in-port rows - **13%**
+- [x] `withiniceedge` [select] - map: IsInIceConditions -> bool_to_yesno - **100%**
+- [x] `refugeportcall` [select] - const: 'No' - **100%**
+- [x] `stsoperation` [select] - const: 'No' - **100%**
+- [ ] `stslocation` [select] - **N**: no STS location in the source (STS Operation is fixed to No)
+- [x] `upcomingPorts` [table] - code: enrich.upcoming_ports - **55%**
+  - columns never filled in the sample: via
+  - via: **N** no source. ETA only when the crew reported one and it is still ahead (about 40% of passage reports). No table when the destination is not in the ports master.
+- [ ] `expectedrobandintake` [table] - **N**: no planned arrival ROB / max intake in the source
 
 **DISTANCE AND VESSEL**
 
-- [x] `cpspeed` (builder: speedorder.py - linked voyages speed order, m/s -> kn)
-- [x] `observeddistancesincelastreport` (data: DistanceOverGround -> meters_to_nm)
-- [x] `enginedistance` (data: DistanceThroughWater -> meters_to_nm)
-- [x] `distbyspeedlognm` (data: DistanceThroughWater -> meters_to_nm)
-- [x] `slip` (data: ApparentSlip -> scale)
-- [x] `mainenginehrs` (data: SteamingTime -> seconds_to_hours)
-- [x] `steaminghours` (data: SteamingTime -> seconds_to_hours)
-- [x] `reportedspeed` (data: AverageSpeedSinceLastReport -> round)
-- [x] `mainenginerevs` (data: MeAverageRotationalSpeed, SteamingTime -> product)
-- [x] `averagerpm` (data: MeAverageRotationalSpeed -> scale)
-- [x] `mainenginekwhrs` (data: MeWork -> divide)
-- [x] `averagekw` (data: MePower -> divide)
-- [x] `generatorone` (data: eventdata:EngineOperations -> engine_hours)
-- [x] `generatoronekwhrs` (data: eventdata:EngineOperations -> engine_kwh)
-- [x] `generatortwo` (data: eventdata:EngineOperations -> engine_hours)
-- [x] `generatortwokwhrs` (data: eventdata:EngineOperations -> engine_kwh)
-- [x] `generatorthree` (data: eventdata:EngineOperations -> engine_hours)
-- [x] `generatorthreekwhrs` (data: eventdata:EngineOperations -> engine_kwh)
-- [x] `generatorfour` (data: eventdata:EngineOperations -> engine_hours)
-- [x] `generatorfourkwhrs` (data: eventdata:EngineOperations -> engine_kwh)
-- [x] `meoutput` (data: MeLoad -> extract_percent)
-- [ ] `fwgeneratorhours` [decimal] - **C**: no FW-generator running-hours column
-- [x] `avgcargotemp` (data: AverageCargoTemperature -> round)
-- [x] `heading` (data: GeneralCourse -> radians_to_degrees)
-- [x] `auxboilerhours` (data: BoilerRunningHours -> seconds_to_hours)
-- [ ] `Incineratorhours` [decimal] - **C**: only incinerator consumption MASS exists, not running hours
-- [x] `fwddraft` (data: DraftFore -> round)
-- [x] `aftdraft` (data: DraftAft -> round)
-- [x] `meandraft` (data: MeanDraft -> round)
-- [x] `dwt` (data: Deadweight -> kg_to_mt)
-- [x] `displacement` (data: Displacement -> kg_to_mt)
+- [x] `cpspeed` [decimal] - code: speedorder.py: the report's linked voyage speed order, m/s -> kn - **20%**
+- [x] `observeddistancesincelastreport` [decimal] - code: window sum of DistanceOverGround since the last report (blank for berth noons) - **44%**
+- [ ] `enginedistance` [decimal] - **N**: needs propeller pitch x revolutions; pitch is a ratio on 4 vessels only - left for the crew
+- [x] `distbyspeedlognm` [decimal] - code: window sum of DistanceThroughWater since the last report - **79%**
+- [x] `slip` [decimal] - map: ApparentSlip -> scale - **44%**
+- [x] `mainenginehrs` [decimal] - code: window SeaPassageTime excluding stoppages (noon at sea / arrival only) - **32%**
+- [x] `steaminghours` [decimal] - code: window SeaPassageTime + stoppage time (noon at sea / arrival only) - **32%**
+- [x] `reportedspeed` [decimal] - map: DistanceOverGround, DurationSinceLastReport -> speed_from_m_s; code: noon at sea = window average; arrival/departure = AverageSpeedSinceLastReport - **60%**
+- [ ] `mainenginerevs` [integer] - **H**: on hold: PropellerOperations.RevolutionCounter exists; the analyst leaves ME counter blank
+- [x] `averagerpm` [decimal] - map: MeAverageRotationalSpeed -> scale - **62%**
+- [x] `mainenginekwhrs` [decimal] - map: MeWork -> divide - **62%**
+- [x] `averagekw` [decimal] - map: MePower -> divide - **62%**
+- [x] `generatorone` [decimal] - map: eventdata:EngineOperations -> engine_hours _(verify: unit/column still unconfirmed)_ - **27%**
+- [x] `generatoronekwhrs` [decimal] - map: eventdata:EngineOperations -> engine_kwh _(verify: unit/column still unconfirmed)_ - **27%**
+- [x] `generatortwo` [decimal] - map: eventdata:EngineOperations -> engine_hours _(verify: unit/column still unconfirmed)_ - **22%**
+- [x] `generatortwokwhrs` [decimal] - map: eventdata:EngineOperations -> engine_kwh _(verify: unit/column still unconfirmed)_ - **22%**
+- [x] `generatorthree` [decimal] - map: eventdata:EngineOperations -> engine_hours _(verify: unit/column still unconfirmed)_ - **23%**
+- [x] `generatorthreekwhrs` [decimal] - map: eventdata:EngineOperations -> engine_kwh _(verify: unit/column still unconfirmed)_ - **23%**
+- [x] `generatorfour` [decimal] - map: eventdata:EngineOperations -> engine_hours _(verify: unit/column still unconfirmed)_ - **23%**
+- [x] `generatorfourkwhrs` [decimal] - map: eventdata:EngineOperations -> engine_kwh _(verify: unit/column still unconfirmed)_ - **23%**
+- [x] `meoutput` [decimal] - map: MeLoad -> extract_percent - **62%**
+- [ ] `fwgeneratorhours` [decimal] - **N**: no fresh-water generator running hours in the source
+- [x] `avgcargotemp` [decimal] - map: AverageCargoTemperature -> round _(verify: unit/column still unconfirmed)_ - note: AverageCargoTemperature is never populated on the Eagle fleet - **0%**
+- [x] `heading` [integer] - map: GeneralCourse -> radians_to_degrees - **44%**
+- [x] `auxboilerhours` [decimal] - map: BoilerRunningHours -> seconds_to_hours - **73%**
+- [ ] `Incineratorhours` [decimal] - **N**: only incinerator fuel mass exists, no running hours
+- [x] `fwddraft` [decimal] - map: DraftFore -> round; code: carried forward when the row has none - **100%**
+- [x] `aftdraft` [decimal] - map: DraftAft -> round; code: carried forward when the row has none - **100%**
+- [x] `meandraft` [decimal] - map: MeanDraft -> round; code: carried forward when the row has none - **100%**
+- [x] `dwt` [decimal] - map: Deadweight -> kg_to_mt; code: carried forward when the row has none - **100%**
+- [x] `displacement` [decimal] - map: Displacement -> kg_to_mt; code: carried forward when the row has none - **100%**
 
 **TECHNICAL PARAMETERS**
 
-- [ ] `metorque` [decimal] - **C**: engine-room gauge reading; no column in the extract
-- [ ] `metchrgrrpm` [decimal] - **C**: engine-room gauge reading; no column in the extract
-- [ ] `meaircoolerairtempindegc` [decimal] - **C**: engine-room gauge reading; no column in the extract
-- [ ] `meaircoolerairtempoutdegc` [decimal] - **C**: engine-room gauge reading; no column in the extract
-- [ ] `meaircoolerwatertempin` [decimal] - **C**: engine-room gauge reading; no column in the extract
-- [ ] `meaircoolerwatertempout` [decimal] - **C**: engine-room gauge reading; no column in the extract
-- [ ] `dropafteraircooler` [decimal] - **C**: engine-room gauge reading; no column in the extract
-- [ ] `scavengeairpressuremmwg` [decimal] - **C**: engine-room gauge reading; no column in the extract
-- [ ] `egbexhgastempin` [decimal] - **C**: engine-room gauge reading; no column in the extract
-- [ ] `egbexhgastempoutdegc` [decimal] - **C**: engine-room gauge reading; no column in the extract
-- [ ] `fueltempatflowmeter` [decimal] - **C**: engine-room gauge reading; no column in the extract
-- [x] `aeseaload` (data: eventdata:EngineOperations -> ae_load_kw)
-- [ ] `sterntubelublosttosealtr` [decimal] - **C**: no 'lost to sea' column (only a stern-tube ROB)
-- [x] `robhightbncylinderoilltr` (data: MeCylinderOilHSRob -> auto)
-- [x] `roblowtbncylinderoilltr` (data: MeCylinderOilLSRob -> auto)
-- [x] `robmecrankcaseluboil` (data: MeCirculatingOilRob -> auto)
-- [x] `robaeluboilltr` (data: AeCirculatingOilRob -> auto)
-- [ ] `totalbilgewatertankrobcubm` [decimal] - **C**: no matching column found in the extract
-- [x] `totalbilgewatertankcontentofmax` (data: FillingRatioBilgeTanks -> scale)
-- [x] `totalsludgetankcontentofmax` (data: FillingRatioSludgeTanks -> scale)
-- [x] `totalsludgetankrobcubm` (data: SludgeRob -> auto)
+- [x] `metorque` [decimal] - code: enrich.engine_performance: EnginePerformanceStatus event within 1 h of the report, main engine Power / (2*pi*RPM), N*m - **22%**
+- [x] `metchrgrrpm` [decimal] - code: enrich.engine_performance: EnginePerformanceStatus event within 1 h of the report, main engine turbocharger Speed, rev/s x 60 - **22%**
+- [ ] `meaircoolerairtempindegc` [decimal] - **N**: no main-engine charge-air temperature before the cooler (ChargeAirTemp is on the A/Es only)
+- [x] `meaircoolerairtempoutdegc` [decimal] - code: enrich.engine_performance: EnginePerformanceStatus event within 1 h of the report, main engine ScavAirTemp (after the cooler), K -> degC - **22%**
+- [x] `meaircoolerwatertempin` [decimal] - code: enrich.engine_performance: EnginePerformanceStatus event within 1 h of the report, main engine AirCoolantTemp, K -> degC - **22%**
+- [ ] `meaircoolerwatertempout` [decimal] - **N**: no air cooler water outlet temperature in the source
+- [x] `dropafteraircooler` [decimal] - code: enrich.engine_performance: EnginePerformanceStatus event within 1 h of the report, main engine turbocharger PressureDrop, Pa -> mmWG - **22%**
+- [x] `scavengeairpressuremmwg` [decimal] - code: enrich.engine_performance: EnginePerformanceStatus event within 1 h of the report, main engine ScavAirPressure, Pa -> mmWG - **22%**
+- [x] `egbexhgastempin` [decimal] - code: enrich.engine_performance: EnginePerformanceStatus event within 1 h of the report, main engine turbocharger ExhaustTempAfter (= EGB inlet), K -> degC - **22%**
+- [ ] `egbexhgastempoutdegc` [decimal] - **N**: no exhaust gas boiler outlet temperature in the source
+- [ ] `fueltempatflowmeter` [decimal] - **N**: no fuel temperature at the flowmeter in the source
+- [x] `aeseaload` [decimal] - map: eventdata:EngineOperations -> ae_load_kw _(verify: unit/column still unconfirmed)_ - **40%**
+- [ ] `sterntubelublosttosealtr` [decimal] - **N**: only a stern-tube oil ROB exists (one vessel, constant 0.5), no loss figure
+- [x] `robhightbncylinderoilltr` [decimal] - map: MeCylinderOilHSRob -> scale - **50%**
+- [x] `roblowtbncylinderoilltr` [decimal] - map: MeCylinderOilLSRob -> scale - **100%**
+- [x] `robmecrankcaseluboil` [decimal] - map: MeCirculatingOilRob -> scale - **100%**
+- [x] `robaeluboilltr` [decimal] - map: AeCirculatingOilRob -> scale - **100%**
+- [ ] `totalbilgewatertankrobcubm` [decimal] - **N**: bilge is only a filling ratio (%), no volume
+- [x] `totalbilgewatertankcontentofmax` [decimal] - map: FillingRatioBilgeTanks -> scale _(verify: unit/column still unconfirmed)_ - **100%**
+- [x] `totalsludgetankcontentofmax` [decimal] - map: FillingRatioSludgeTanks -> scale _(verify: unit/column still unconfirmed)_ - **100%**
+- [x] `totalsludgetankrobcubm` [decimal] - map: SludgeRob -> auto - **100%**
 
 **WEATHER**
 
-- [x] `airtemp` (data: eventdata:Weather.AirTemperature -> kelvin_to_celsius)
-- [x] `seatemp` (data: eventdata:Weather.SeaWaterTemperature -> kelvin_to_celsius)
-- [x] `barpressure` (data: eventdata:Weather.BarometricPressure -> pa_to_bar)
-- [x] `mainwindforce` (data: eventdata:Weather.WindSpeedBft -> round)
-- [x] `winddirection` (data: eventdata:Weather.WindDir -> radians_to_degrees)
-- [ ] `swell` [select] - **C**: eventdata Weather.Swell1* null in the sample
-- [ ] `swellheight` [decimal] - **C**: eventdata Weather.Swell1WaveHeight null in the sample
-- [ ] `swelldirection` [select] - **C**: eventdata Weather.Swell1WaveDir null in the sample
-- [ ] `mainseastate` [select] - **C**: sea-state code not present in the extract
-- [x] `seaheight` (data: eventdata:Weather.WindWaveHeight -> round)
-- [ ] `seadirection` [select] - **C**: sea direction not present in the extract
+- [x] `airtemp` [decimal] - map: eventdata:Weather.AirTemperature -> kelvin_to_celsius - **100%**
+- [x] `seatemp` [decimal] - map: eventdata:Weather.SeaWaterTemperature -> kelvin_to_celsius - **29%**
+- [x] `barpressure` [decimal] - map: eventdata:Weather.BarometricPressure -> pa_to_bar - **86%**
+- [x] `mainwindforce` [select] - map: eventdata:Weather.WindSpeedBft -> ms_to_beaufort - **100%**
+- [x] `winddirection` [select] - map: eventdata:Weather.WindDir -> radians_to_degrees - **100%**
+- [x] `swell` [select] - map: eventdata:Weather.Swell1WaveHeight, Weather.Swell1WavePeriod -> swell_code - note: needs a swell height AND period; swell is reported on a minority of reports - **11%**
+- [x] `swellheight` [decimal] - map: SwellHeight -> round, else eventdata:Weather.Swell1WaveHeight - note: swell is reported on a minority of reports (mostly 5 vessels) - **13%**
+- [x] `swelldirection` [select] - map: SwellDirection -> radians_to_degrees, else eventdata:Weather.Swell1WaveDir - note: swell is reported on a minority of reports (mostly 5 vessels) - **7%**
+- [x] `mainseastate` [select] - map: eventdata:Weather.WindWaveHeight -> douglas_sea_state - **94%**
+- [x] `seaheight` [decimal] - map: eventdata:Weather.WindWaveHeight -> round - **94%**
+- [ ] `seadirection` [select] - **H**: on hold: WindWaveDir is never filled; could assume the wind direction
 
 **EVENTS**
 
-- [ ] `atseaeventrobdetails` (table stub - emits nothing yet)
-- [ ] `inporteventrobdetails` (table stub - emits nothing yet)
+- [x] `atseaeventrobdetails` [table] - code: aggregate.py: events in the window (maneuvers / cargo ops / idle) with prorated fuel - **0%**
+  - remarks: **N** free text, no source. Start position is only set for logged events (cargo / idle slices have no fix of their own).
+- [x] `inporteventrobdetails` [table] - code: aggregate.py: events in the window (maneuvers / cargo ops / idle) with prorated fuel - **68%**
+  - columns never filled in the sample: remarks
+  - remarks: **N** free text, no source. Start position is only set for logged events (cargo / idle slices have no fix of their own).
 
 **BUNKER ROB**
 
-- [x] `atseabunkerrobdetails` (table: bunker_rob)
-- [x] `inportbunkerrobdetails` (table: bunker_rob)
-- [ ] `twentyfourhrsotherconstypereasonduration` [textarea] - **C**: free-text remark; no data source
-
-**SCRUBBER**
-
-- [ ] `scrubberinoperation` [select] - **C**: scrubber columns empty (0/43); vessel likely has none - could default No
-- [ ] `currentmodeofscrubber` [select] - **C**: scrubber columns empty (0/43); vessel likely has none
+- [x] `atseabunkerrobdetails` [table] - code: aggregate.py FUEL_SPEC: ROB + consumption per machine, grade-TOTAL columns, kg -> MT - **32%**
+  - columns never filled in the sample: viscosity, lcv, maneuver, loaddischarge, deballast, cargoheating, tankcleaning, others, flushing
+  - Operation-based columns (maneuver, loaddischarge, deballast, cargoheating, tankcleaning, flushing): **H** on hold - FuelConsumptions.ReasonKey has the split; needs a no-double-count decision.
+  - lcv / viscosity: **H** on hold - per-BDN values exist; needs the BDN-in-use decision.
+  - Blend (biofuel) ROB / consumption: **H** on hold: blend / biofuel handling (needs the blend register + fuel-type code).
+- [x] `inportbunkerrobdetails` [table] - code: aggregate.py FUEL_SPEC: ROB + consumption per machine, grade-TOTAL columns, kg -> MT - **68%**
+  - columns never filled in the sample: viscosity, lcv, maneuver, loaddischarge, deballast, incinerator, cargoheating, tankcleaning, others, flushing
+  - Operation-based columns (maneuver, loaddischarge, deballast, cargoheating, tankcleaning, flushing): **H** on hold - FuelConsumptions.ReasonKey has the split; needs a no-double-count decision.
+  - lcv / viscosity: **H** on hold - per-BDN values exist; needs the BDN-in-use decision.
+  - Blend (biofuel) ROB / consumption: **H** on hold: blend / biofuel handling (needs the blend register + fuel-type code).
+- [ ] `twentyfourhrsotherconstypereasonduration` [textarea] - **H**: on hold: could be text from FuelConsumptions reasons
 
 **SLOPS AND FRESH WATER**
 
-- [x] `slopsrob` (data: SlopRob -> round)
-- [ ] `slopswater` [decimal] - **C**: only total SlopRob exists (empty here); water/oil split is a desk entry
-- [x] `freshwaterreceived` (data: FreshWaterBunkered -> round)
-- [x] `dailyfwproduction` (data: FreshWaterProduced -> round)
-- [ ] `charterercleaningchemicalsrob` [decimal] - **C**: charterer/cargo desk entry; no column
-- [ ] `slopsoil` [decimal] - **C**: only total SlopRob exists (empty here); water/oil split is a desk entry
-- [x] `freshwaterrob` (data: FreshWaterRob -> round)
-- [x] `freshwaterconsumed` (data: FreshWaterConsumptionDrinking, FreshWaterConsumptionTechnical, FreshWaterConsumptionWashing, FreshWaterConsumptionMiscellaneous -> sum)
-- [ ] `charterercleaningkitonboard` [checkbox] - **C**: charterer/cargo desk entry; no column
+- [x] `slopsrob` [decimal] - map: SlopRob -> round - note: SlopRob: 7 rows on one vessel in two years - **0%**
+- [ ] `slopswater` [decimal] - **N**: only a total SlopRob (7 rows, one vessel); no water/oil split
+- [x] `freshwaterreceived` [decimal] - map: FreshWaterBunkered -> round - note: only when water was received - **4%**
+- [x] `dailyfwproduction` [decimal] - map: FreshWaterProduced -> round - **43%**
+- [ ] `charterercleaningchemicalsrob` [decimal] - **N**: charterer desk entry; not in the source
+- [ ] `slopsoil` [decimal] - **N**: only a total SlopRob (7 rows, one vessel); no water/oil split
+- [x] `freshwaterrob` [decimal] - map: FreshWaterRob -> round - **100%**
+- [x] `freshwaterconsumed` [decimal] - map: FreshWaterConsumptionDrinking, FreshWaterConsumptionTechnical, FreshWaterConsumptionWashing, FreshWaterConsumptionMiscellaneous -> sum - **91%**
+- [ ] `charterercleaningkitonboard` [checkbox] - **N**: charterer desk entry; not in the source
 
 **FUEL CHANGEOVER**
 
-- [ ] `fuelchangeoverrob` (table stub - emits nothing yet)
+- [x] `fuelchangeoverrob` [table] - code: aggregate.py: Begin/EndFuelChangeOver pairs clipped to the window - **2%**
 
 **IGS / HEATING / CLEANING INFORMATION**
 
-- [x] `igsrunninghours` (data: InertGasGeneratorOperatingHours -> seconds_to_hours)
-- [ ] `hourscargotankheatingmaintained` [decimal] - **C**: cargo-tank op; crew-entered
-- [ ] `numberoftanksheatingmaintained` [integer] - **C**: cargo-tank op; crew-entered
-- [ ] `hourscargotankheatingincreased` [decimal] - **C**: cargo-tank op; crew-entered
-- [ ] `numberoftanksheatingincreased` [integer] - **C**: cargo-tank op; crew-entered
-- [ ] `hourscargotankscleaned` [decimal] - **C**: cargo-tank op; crew-entered
-- [ ] `numberoftankscleaned` [decimal] - **C**: cargo-tank op; crew-entered
+- [x] `igsrunninghours` [decimal] - map: InertGasGeneratorOperatingHours -> seconds_to_hours - note: only while the IGS ran (in port) - **9%**
+- [ ] `hourscargotankheatingmaintained` [decimal] - **N**: cargo-tank heating/cleaning is not in the source
+- [ ] `numberoftanksheatingmaintained` [integer] - **N**: cargo-tank heating/cleaning is not in the source
+- [ ] `hourscargotankheatingincreased` [decimal] - **N**: cargo-tank heating/cleaning is not in the source
+- [ ] `numberoftanksheatingincreased` [integer] - **N**: cargo-tank heating/cleaning is not in the source
+- [ ] `hourscargotankscleaned` [decimal] - **N**: cargo-tank heating/cleaning is not in the source
+- [ ] `numberoftankscleaned` [decimal] - **N**: cargo-tank heating/cleaning is not in the source
 
 **SHORE-SIDE ELECTRICITY (AT BERTH)**
 
-- [x] `shoreelectricitykwhrs` (data: ShorePowerWork -> divide)
-- [x] `shoreelectricityrunninghrs` (data: ShorePowerDuration -> seconds_to_hours)
+- [x] `shoreelectricitykwhrs` [decimal] - map: ShorePowerWork -> divide _(verify: unit/column still unconfirmed)_ - note: ShorePowerWork is never populated on the Eagle fleet - **0%**
+- [x] `shoreelectricityrunninghrs` [decimal] - map: ShorePowerDuration -> seconds_to_hours - note: ShorePowerDuration only while on shore power (rare) - **0%**
 
 **MASTER'S NAME**
 
-- [x] `firstname` (auto: officers / vessel config)
-- [x] `lastname` (auto: officers / vessel config)
+- [x] `firstname` [text] - code: officers extract (Master in command at the report time), else vessel config - **76%**
+- [x] `lastname` [text] - code: officers extract (Master in command at the report time), else vessel config - **76%**
 
-## ARRIVAL  (ArrivalNoticeForm) - 109 fields
+## ARRIVAL  (ArrivalNoticeForm) - 107 fields
 
 
 **Vessel**
 
-- [x] `imo` (auto: from form HTML)
-- [x] `vesselName` (auto: from form HTML)
-- [x] `vesselCode` (auto: from form HTML)
-- [x] `formIdentifier` (auto: from form HTML)
-- [x] `refId` (auto: from form HTML)
-- [x] `clientIds` (auto: from form HTML)
-- [x] `principalId` (auto: from form HTML)
-- [x] `isBarge` (auto: from form HTML)
-- [x] `clientName` (auto: from form HTML)
+- [x] `imo` [text] - auto: form HTML - **100%**
+- [x] `vesselName` [text] - auto: form HTML - **100%**
+- [x] `vesselCode` [text] - auto: form HTML - **100%**
+- [x] `formIdentifier` [text] - auto: form HTML - **100%**
+- [x] `refId` [text] - auto: form HTML - **100%**
+- [x] `clientIds` [text] - auto: form HTML - **100%**
+- [x] `principalId` [text] - auto: form HTML - **100%**
+- [x] `isBarge` [text] - auto: form HTML - **100%**
+- [x] `clientName` [text] - auto: form HTML - **100%**
 
 **VOYAGE**
 
-- [x] `voyagenumber` (data: VoyageName -> extract_digits)
-- [x] `port` (data: PortName -> auto)
-- [x] `reporttime` (data: LocalTime, UniversalTimeCoordinated -> iso_datetime_from_local_utc)
-- [x] `vesselcondition` (data: VoyageStage -> map_values)
-- [x] `latitude` (data: Latitude -> decimal_deg_to_lat)
-- [x] `longitude` (data: Longitude -> decimal_deg_to_lon)
-- [x] `withiniceedge` (data: IsInIceConditions -> bool_to_yesno)
-- [x] `refugeportcall` (const: 'No')
-- [x] `stsoperation` (const: 'No')
-- [ ] `stslocation` [select] - **C**: only relevant if STS Operation = Yes; crew-entered
-- [x] `mainremarks` (data: Remarks -> auto)
+- [x] `voyagenumber` [integer] - map: VoyageName -> extract_digits - **100%**
+- [x] `port` [select] - code: current port call matched to the ports master (code / name / position / port review); blank at sea - **97%**
+- [x] `reporttime` [datetime] - map: LocalTime, UniversalTimeCoordinated -> iso_datetime_from_local_utc - **100%**
+- [x] `vesselcondition` [select] - map: VoyageStage -> map_values; code: overridden from cargo onboard (> 1,000 MT = Laden) - **100%**
+- [x] `latitude` [text] - map: Latitude -> radians_to_lat; code: in-port carry-forward of the last report's fix - **100%**
+- [x] `longitude` [text] - map: Longitude -> radians_to_lon; code: in-port carry-forward of the last report's fix - **100%**
+- [x] `withiniceedge` [select] - map: IsInIceConditions -> bool_to_yesno - **100%**
+- [x] `refugeportcall` [select] - const: 'No' - **100%**
+- [x] `stsoperation` [select] - const: 'No' - **100%**
+- [ ] `stslocation` [select] - **N**: no STS location in the source (STS Operation is fixed to No)
+- [x] `mainremarks` [textarea] - map: Remarks -> auto - **12%**
 
 **DISTANCE AND VESSEL**
 
-- [x] `cpspeed` (builder: speedorder.py - linked voyages speed order, m/s -> kn)
-- [x] `observeddistancesincelastreport` (data: DistanceOverGround -> meters_to_nm)
-- [x] `enginedistance` (data: DistanceThroughWater -> meters_to_nm)
-- [x] `distbyspeedlognm` (data: DistanceThroughWater -> meters_to_nm)
-- [x] `slip` (data: ApparentSlip -> scale)
-- [x] `mainenginehrs` (data: SteamingTime -> seconds_to_hours)
-- [x] `steaminghours` (data: SteamingTime -> seconds_to_hours)
-- [x] `reportedspeed` (data: AverageSpeedSinceLastReport -> round)
-- [x] `mainenginerevs` (data: MeAverageRotationalSpeed, SteamingTime -> product)
-- [x] `averagerpm` (data: MeAverageRotationalSpeed -> scale)
-- [x] `mainenginekwhrs` (data: MeWork -> divide)
-- [x] `averagekw` (data: MePower -> divide)
-- [x] `generatorone` (data: eventdata:EngineOperations -> engine_hours)
-- [x] `generatoronekwhrs` (data: eventdata:EngineOperations -> engine_kwh)
-- [x] `generatortwo` (data: eventdata:EngineOperations -> engine_hours)
-- [x] `generatortwokwhrs` (data: eventdata:EngineOperations -> engine_kwh)
-- [x] `generatorthree` (data: eventdata:EngineOperations -> engine_hours)
-- [x] `generatorthreekwhrs` (data: eventdata:EngineOperations -> engine_kwh)
-- [x] `generatorfour` (data: eventdata:EngineOperations -> engine_hours)
-- [x] `generatorfourkwhrs` (data: eventdata:EngineOperations -> engine_kwh)
-- [x] `meoutput` (data: MeLoad -> extract_percent)
-- [ ] `fwgeneratorhours` [decimal] - **C**: no FW-generator running-hours column
-- [x] `avgcargotemp` (data: AverageCargoTemperature -> round)
-- [x] `heading` (data: GeneralCourse -> radians_to_degrees)
-- [x] `auxboilerhours` (data: BoilerRunningHours -> seconds_to_hours)
-- [ ] `Incineratorhours` [decimal] - **C**: only incinerator consumption MASS exists, not running hours
-- [x] `fwddraft` (data: DraftFore -> round)
-- [x] `aftdraft` (data: DraftAft -> round)
-- [x] `meandraft` (data: MeanDraft -> round)
-- [x] `dwt` (data: Deadweight -> kg_to_mt)
-- [x] `displacement` (data: Displacement -> kg_to_mt)
-- [x] `milesinseca` (data: DistanceOverGround -> meters_to_nm)
-- [ ] `watertype` [select] - **C**: Sea/Fresh/Brackish; crew-entered, no column
+- [x] `cpspeed` [decimal] - code: speedorder.py: the report's linked voyage speed order, m/s -> kn - **59%**
+- [x] `observeddistancesincelastreport` [decimal] - code: window sum of DistanceOverGround since the last report (blank for berth noons) - **99%**
+- [ ] `enginedistance` [decimal] - **N**: needs propeller pitch x revolutions; pitch is a ratio on 4 vessels only - left for the crew
+- [x] `distbyspeedlognm` [decimal] - code: window sum of DistanceThroughWater since the last report - **99%**
+- [x] `slip` [decimal] - map: ApparentSlip -> scale - **100%**
+- [x] `mainenginehrs` [decimal] - code: window SeaPassageTime excluding stoppages (noon at sea / arrival only) - **100%**
+- [x] `steaminghours` [decimal] - code: window SeaPassageTime + stoppage time (noon at sea / arrival only) - **100%**
+- [x] `reportedspeed` [decimal] - map: DistanceOverGround, DurationSinceLastReport -> speed_from_m_s; code: noon at sea = window average; arrival/departure = AverageSpeedSinceLastReport - **100%**
+- [ ] `mainenginerevs` [integer] - **H**: on hold: PropellerOperations.RevolutionCounter exists; the analyst leaves ME counter blank
+- [x] `averagerpm` [decimal] - map: MeAverageRotationalSpeed -> scale - **100%**
+- [x] `mainenginekwhrs` [decimal] - map: MeWork -> divide - **100%**
+- [x] `averagekw` [decimal] - map: MePower -> divide - **100%**
+- [x] `generatorone` [decimal] - map: eventdata:EngineOperations -> engine_hours _(verify: unit/column still unconfirmed)_ - **21%**
+- [x] `generatoronekwhrs` [decimal] - map: eventdata:EngineOperations -> engine_kwh _(verify: unit/column still unconfirmed)_ - **21%**
+- [x] `generatortwo` [decimal] - map: eventdata:EngineOperations -> engine_hours _(verify: unit/column still unconfirmed)_ - **4%**
+- [x] `generatortwokwhrs` [decimal] - map: eventdata:EngineOperations -> engine_kwh _(verify: unit/column still unconfirmed)_ - **4%**
+- [x] `generatorthree` [decimal] - map: eventdata:EngineOperations -> engine_hours _(verify: unit/column still unconfirmed)_ - **4%**
+- [x] `generatorthreekwhrs` [decimal] - map: eventdata:EngineOperations -> engine_kwh _(verify: unit/column still unconfirmed)_ - **4%**
+- [x] `generatorfour` [decimal] - map: eventdata:EngineOperations -> engine_hours _(verify: unit/column still unconfirmed)_ - **12%**
+- [x] `generatorfourkwhrs` [decimal] - map: eventdata:EngineOperations -> engine_kwh _(verify: unit/column still unconfirmed)_ - **12%**
+- [x] `meoutput` [decimal] - map: MeLoad -> extract_percent - **100%**
+- [ ] `fwgeneratorhours` [decimal] - **N**: no fresh-water generator running hours in the source
+- [x] `avgcargotemp` [decimal] - map: AverageCargoTemperature -> round _(verify: unit/column still unconfirmed)_ - note: AverageCargoTemperature is never populated on the Eagle fleet - **0%**
+- [x] `heading` [integer] - map: GeneralCourse -> radians_to_degrees; code: latest value in the window when the report row has none - **100%**
+- [x] `auxboilerhours` [decimal] - map: BoilerRunningHours -> seconds_to_hours - **28%**
+- [ ] `Incineratorhours` [decimal] - **N**: only incinerator fuel mass exists, no running hours
+- [x] `fwddraft` [decimal] - map: DraftFore -> round; code: carried forward when the row has none - **100%**
+- [x] `aftdraft` [decimal] - map: DraftAft -> round; code: carried forward when the row has none - **100%**
+- [x] `meandraft` [decimal] - map: MeanDraft -> round; code: carried forward when the row has none - **100%**
+- [x] `dwt` [decimal] - map: Deadweight -> kg_to_mt; code: carried forward when the row has none - **100%**
+- [x] `displacement` [decimal] - map: Displacement -> kg_to_mt; code: carried forward when the row has none - **100%**
+- [ ] `milesinseca` [decimal] - **H**: on hold: could sum distance on rows flagged in an ECA; the analyst leaves it blank
+- [x] `watertype` [select] - const: 'Salt' - **100%**
 
 **TECHNICAL PARAMETERS**
 
-- [ ] `metorque` [decimal] - **C**: engine-room gauge reading; no column in the extract
-- [ ] `metchrgrrpm` [decimal] - **C**: engine-room gauge reading; no column in the extract
-- [ ] `meaircoolerairtempindegc` [decimal] - **C**: engine-room gauge reading; no column in the extract
-- [ ] `meaircoolerairtempoutdegc` [decimal] - **C**: engine-room gauge reading; no column in the extract
-- [ ] `meaircoolerwatertempin` [decimal] - **C**: engine-room gauge reading; no column in the extract
-- [ ] `meaircoolerwatertempout` [decimal] - **C**: engine-room gauge reading; no column in the extract
-- [ ] `dropafteraircooler` [decimal] - **C**: engine-room gauge reading; no column in the extract
-- [ ] `scavengeairpressuremmwg` [decimal] - **C**: engine-room gauge reading; no column in the extract
-- [ ] `egbexhgastempin` [decimal] - **C**: engine-room gauge reading; no column in the extract
-- [ ] `egbexhgastempoutdegc` [decimal] - **C**: engine-room gauge reading; no column in the extract
-- [ ] `fueltempatflowmeter` [decimal] - **C**: engine-room gauge reading; no column in the extract
-- [x] `aeseaload` (data: eventdata:EngineOperations -> ae_load_kw)
-- [ ] `sterntubelublosttosealtr` [decimal] - **C**: no 'lost to sea' column (only a stern-tube ROB)
-- [x] `robhightbncylinderoilltr` (data: MeCylinderOilHSRob -> auto)
-- [x] `roblowtbncylinderoilltr` (data: MeCylinderOilLSRob -> auto)
-- [x] `robmecrankcaseluboil` (data: MeCirculatingOilRob -> auto)
-- [x] `robaeluboilltr` (data: AeCirculatingOilRob -> auto)
-- [ ] `totalbilgewatertankrobcubm` [decimal] - **C**: no matching column found in the extract
-- [x] `totalbilgewatertankcontentofmax` (data: FillingRatioBilgeTanks -> scale)
-- [x] `totalsludgetankcontentofmax` (data: FillingRatioSludgeTanks -> scale)
-- [x] `totalsludgetankrobcubm` (data: SludgeRob -> auto)
+- [x] `metorque` [decimal] - code: enrich.engine_performance: EnginePerformanceStatus event within 1 h of the report, main engine Power / (2*pi*RPM), N*m - **10%**
+- [x] `metchrgrrpm` [decimal] - code: enrich.engine_performance: EnginePerformanceStatus event within 1 h of the report, main engine turbocharger Speed, rev/s x 60 - **10%**
+- [ ] `meaircoolerairtempindegc` [decimal] - **N**: no main-engine charge-air temperature before the cooler (ChargeAirTemp is on the A/Es only)
+- [x] `meaircoolerairtempoutdegc` [decimal] - code: enrich.engine_performance: EnginePerformanceStatus event within 1 h of the report, main engine ScavAirTemp (after the cooler), K -> degC - **10%**
+- [x] `meaircoolerwatertempin` [decimal] - code: enrich.engine_performance: EnginePerformanceStatus event within 1 h of the report, main engine AirCoolantTemp, K -> degC - **10%**
+- [ ] `meaircoolerwatertempout` [decimal] - **N**: no air cooler water outlet temperature in the source
+- [x] `dropafteraircooler` [decimal] - code: enrich.engine_performance: EnginePerformanceStatus event within 1 h of the report, main engine turbocharger PressureDrop, Pa -> mmWG - **10%**
+- [x] `scavengeairpressuremmwg` [decimal] - code: enrich.engine_performance: EnginePerformanceStatus event within 1 h of the report, main engine ScavAirPressure, Pa -> mmWG - **10%**
+- [x] `egbexhgastempin` [decimal] - code: enrich.engine_performance: EnginePerformanceStatus event within 1 h of the report, main engine turbocharger ExhaustTempAfter (= EGB inlet), K -> degC - **10%**
+- [ ] `egbexhgastempoutdegc` [decimal] - **N**: no exhaust gas boiler outlet temperature in the source
+- [ ] `fueltempatflowmeter` [decimal] - **N**: no fuel temperature at the flowmeter in the source
+- [x] `aeseaload` [decimal] - map: eventdata:EngineOperations -> ae_load_kw _(verify: unit/column still unconfirmed)_ - **40%**
+- [ ] `sterntubelublosttosealtr` [decimal] - **N**: only a stern-tube oil ROB exists (one vessel, constant 0.5), no loss figure
+- [x] `robhightbncylinderoilltr` [decimal] - map: MeCylinderOilHSRob -> scale - **48%**
+- [x] `roblowtbncylinderoilltr` [decimal] - map: MeCylinderOilLSRob -> scale - **100%**
+- [x] `robmecrankcaseluboil` [decimal] - map: MeCirculatingOilRob -> scale - **100%**
+- [x] `robaeluboilltr` [decimal] - map: AeCirculatingOilRob -> scale - **100%**
+- [ ] `totalbilgewatertankrobcubm` [decimal] - **N**: bilge is only a filling ratio (%), no volume
+- [x] `totalbilgewatertankcontentofmax` [decimal] - map: FillingRatioBilgeTanks -> scale; code: latest value in the window when the report row has none _(verify: unit/column still unconfirmed)_ - **65%**
+- [x] `totalsludgetankcontentofmax` [decimal] - map: FillingRatioSludgeTanks -> scale; code: latest value in the window when the report row has none _(verify: unit/column still unconfirmed)_ - **65%**
+- [x] `totalsludgetankrobcubm` [decimal] - map: SludgeRob -> auto; code: latest value in the window when the report row has none - **65%**
 
 **WEATHER**
 
-- [x] `airtemp` (data: eventdata:Weather.AirTemperature -> kelvin_to_celsius)
-- [x] `seatemp` (data: eventdata:Weather.SeaWaterTemperature -> kelvin_to_celsius)
-- [x] `barpressure` (data: eventdata:Weather.BarometricPressure -> pa_to_bar)
-- [x] `mainwindforce` (data: eventdata:Weather.WindSpeedBft -> round)
-- [x] `winddirection` (data: eventdata:Weather.WindDir -> radians_to_degrees)
-- [ ] `swell` [select] - **C**: eventdata Weather.Swell1* null in the sample
-- [ ] `swellheight` [decimal] - **C**: eventdata Weather.Swell1WaveHeight null in the sample
-- [ ] `swelldirection` [select] - **C**: eventdata Weather.Swell1WaveDir null in the sample
-- [ ] `mainseastate` [select] - **C**: sea-state code not present in the extract
-- [x] `seaheight` (data: eventdata:Weather.WindWaveHeight -> round)
-- [ ] `seadirection` [select] - **C**: sea direction not present in the extract
+- [x] `airtemp` [decimal] - map: eventdata:Weather.AirTemperature -> kelvin_to_celsius - **61%**
+- [x] `seatemp` [decimal] - map: eventdata:Weather.SeaWaterTemperature -> kelvin_to_celsius - **18%**
+- [x] `barpressure` [decimal] - map: eventdata:Weather.BarometricPressure -> pa_to_bar - **58%**
+- [x] `mainwindforce` [select] - map: eventdata:Weather.WindSpeedBft -> ms_to_beaufort - **72%**
+- [x] `winddirection` [select] - map: eventdata:Weather.WindDir -> radians_to_degrees - **61%**
+- [x] `swell` [select] - map: eventdata:Weather.Swell1WaveHeight, Weather.Swell1WavePeriod -> swell_code - note: needs a swell height AND period; swell is reported on a minority of reports - **4%**
+- [x] `swellheight` [decimal] - map: SwellHeight -> round, else eventdata:Weather.Swell1WaveHeight - note: swell is reported on a minority of reports (mostly 5 vessels) - **6%**
+- [x] `swelldirection` [select] - map: SwellDirection -> radians_to_degrees, else eventdata:Weather.Swell1WaveDir - note: swell is reported on a minority of reports (mostly 5 vessels) - **1%**
+- [x] `mainseastate` [select] - map: eventdata:Weather.WindWaveHeight -> douglas_sea_state - **72%**
+- [x] `seaheight` [decimal] - map: eventdata:Weather.WindWaveHeight -> round - **72%**
+- [ ] `seadirection` [select] - **H**: on hold: WindWaveDir is never filled; could assume the wind direction
 
 **EVENTS**
 
-- [ ] `atseaeventrobdetails` (table stub - emits nothing yet)
+- [x] `atseaeventrobdetails` [table] - code: aggregate.py: events in the window (maneuvers / cargo ops / idle) with prorated fuel - **1%**
+  - remarks: **N** free text, no source. Start position is only set for logged events (cargo / idle slices have no fix of their own).
 
 **BUNKER ROB**
 
-- [x] `atseabunkerrobdetails` (table: bunker_rob)
-- [ ] `twentyfourhrsotherconstypereasonduration` [textarea] - **C**: free-text remark; no data source
-
-**SCRUBBER**
-
-- [ ] `scrubberinoperation` [select] - **C**: scrubber columns empty (0/43); vessel likely has none - could default No
-- [ ] `currentmodeofscrubber` [select] - **C**: scrubber columns empty (0/43); vessel likely has none
+- [x] `atseabunkerrobdetails` [table] - code: aggregate.py FUEL_SPEC: ROB + consumption per machine, grade-TOTAL columns, kg -> MT - **100%**
+  - columns never filled in the sample: viscosity, lcv, maneuver, loaddischarge, deballast, igs, incinerator, cargoheating, tankcleaning, flushing
+  - Operation-based columns (maneuver, loaddischarge, deballast, cargoheating, tankcleaning, flushing): **H** on hold - FuelConsumptions.ReasonKey has the split; needs a no-double-count decision.
+  - lcv / viscosity: **H** on hold - per-BDN values exist; needs the BDN-in-use decision.
+  - Blend (biofuel) ROB / consumption: **H** on hold: blend / biofuel handling (needs the blend register + fuel-type code).
+- [ ] `twentyfourhrsotherconstypereasonduration` [textarea] - **H**: on hold: could be text from FuelConsumptions reasons
 
 **FUEL CHANGEOVER**
 
-- [ ] `fuelchangeoverrob` (table stub - emits nothing yet)
+- [x] `fuelchangeoverrob` [table] - code: aggregate.py: Begin/EndFuelChangeOver pairs clipped to the window - **2%**
 
 **IGS / HEATING / CLEANING INFORMATION**
 
-- [x] `igsrunninghours` (data: InertGasGeneratorOperatingHours -> seconds_to_hours)
-- [ ] `hourscargotankheatingmaintained` [decimal] - **C**: cargo-tank op; crew-entered
-- [ ] `numberoftanksheatingmaintained` [integer] - **C**: cargo-tank op; crew-entered
-- [ ] `hourscargotankheatingincreased` [decimal] - **C**: cargo-tank op; crew-entered
-- [ ] `numberoftanksheatingincreased` [integer] - **C**: cargo-tank op; crew-entered
-- [ ] `hourscargotankscleaned` [decimal] - **C**: cargo-tank op; crew-entered
-- [ ] `numberoftankscleaned` [decimal] - **C**: cargo-tank op; crew-entered
+- [x] `igsrunninghours` [decimal] - map: InertGasGeneratorOperatingHours -> seconds_to_hours - note: only while the IGS ran (in port) - **0%**
+- [ ] `hourscargotankheatingmaintained` [decimal] - **N**: cargo-tank heating/cleaning is not in the source
+- [ ] `numberoftanksheatingmaintained` [integer] - **N**: cargo-tank heating/cleaning is not in the source
+- [ ] `hourscargotankheatingincreased` [decimal] - **N**: cargo-tank heating/cleaning is not in the source
+- [ ] `numberoftanksheatingincreased` [integer] - **N**: cargo-tank heating/cleaning is not in the source
+- [ ] `hourscargotankscleaned` [decimal] - **N**: cargo-tank heating/cleaning is not in the source
+- [ ] `numberoftankscleaned` [decimal] - **N**: cargo-tank heating/cleaning is not in the source
 
 **SLOPS AND FRESH WATER**
 
-- [x] `slopsrob` (data: SlopRob -> round)
-- [ ] `slopswater` [decimal] - **C**: only total SlopRob exists (empty here); water/oil split is a desk entry
-- [x] `freshwaterreceived` (data: FreshWaterBunkered -> round)
-- [x] `dailyfwproduction` (data: FreshWaterProduced -> round)
-- [ ] `charterercleaningchemicalsrob` [decimal] - **C**: charterer/cargo desk entry; no column
-- [ ] `slopsoil` [decimal] - **C**: only total SlopRob exists (empty here); water/oil split is a desk entry
-- [x] `freshwaterrob` (data: FreshWaterRob -> round)
-- [x] `freshwaterconsumed` (data: FreshWaterConsumptionDrinking, FreshWaterConsumptionTechnical, FreshWaterConsumptionWashing, FreshWaterConsumptionMiscellaneous -> sum)
-- [ ] `charterercleaningkitonboard` [checkbox] - **C**: charterer/cargo desk entry; no column
+- [x] `slopsrob` [decimal] - map: SlopRob -> round - note: SlopRob: 7 rows on one vessel in two years - **0%**
+- [ ] `slopswater` [decimal] - **N**: only a total SlopRob (7 rows, one vessel); no water/oil split
+- [x] `freshwaterreceived` [decimal] - map: FreshWaterBunkered -> round - note: only when water was received - **0%**
+- [x] `dailyfwproduction` [decimal] - map: FreshWaterProduced -> round - **82%**
+- [ ] `charterercleaningchemicalsrob` [decimal] - **N**: charterer desk entry; not in the source
+- [ ] `slopsoil` [decimal] - **N**: only a total SlopRob (7 rows, one vessel); no water/oil split
+- [x] `freshwaterrob` [decimal] - map: FreshWaterRob -> round - **100%**
+- [x] `freshwaterconsumed` [decimal] - map: FreshWaterConsumptionDrinking, FreshWaterConsumptionTechnical, FreshWaterConsumptionWashing, FreshWaterConsumptionMiscellaneous -> sum - **84%**
+- [ ] `charterercleaningkitonboard` [checkbox] - **N**: charterer desk entry; not in the source
 
 **MASTER'S NAME**
 
-- [x] `firstname` (auto: officers / vessel config)
-- [x] `lastname` (auto: officers / vessel config)
+- [x] `firstname` [text] - code: officers extract (Master in command at the report time), else vessel config - **77%**
+- [x] `lastname` [text] - code: officers extract (Master in command at the report time), else vessel config - **77%**
 
-## DEPARTURE  (DepartureNoticeForm) - 93 fields
+## DEPARTURE  (DepartureNoticeForm) - 91 fields
 
 
 **Vessel**
 
-- [x] `imo` (auto: from form HTML)
-- [x] `vesselName` (auto: from form HTML)
-- [x] `vesselCode` (auto: from form HTML)
-- [x] `formIdentifier` (auto: from form HTML)
-- [x] `refId` (auto: from form HTML)
-- [x] `clientIds` (auto: from form HTML)
-- [x] `principalId` (auto: from form HTML)
-- [x] `isBarge` (auto: from form HTML)
-- [x] `clientName` (auto: from form HTML)
+- [x] `imo` [text] - auto: form HTML - **100%**
+- [x] `vesselName` [text] - auto: form HTML - **100%**
+- [x] `vesselCode` [text] - auto: form HTML - **100%**
+- [x] `formIdentifier` [text] - auto: form HTML - **100%**
+- [x] `refId` [text] - auto: form HTML - **100%**
+- [x] `clientIds` [text] - auto: form HTML - **100%**
+- [x] `principalId` [text] - auto: form HTML - **100%**
+- [x] `isBarge` [text] - auto: form HTML - **100%**
+- [x] `clientName` [text] - auto: form HTML - **100%**
 
 **VOYAGE**
 
-- [x] `voyagenumber` (data: VoyageName -> extract_digits)
-- [x] `port` (data: PortName -> auto)
-- [x] `reporttime` (data: LocalTime, UniversalTimeCoordinated -> iso_datetime_from_local_utc)
-- [x] `vesselcondition` (data: VoyageStage -> map_values)
-- [x] `latitude` (data: Latitude -> decimal_deg_to_lat)
-- [x] `longitude` (data: Longitude -> decimal_deg_to_lon)
-- [x] `withiniceedge` (data: IsInIceConditions -> bool_to_yesno)
-- [x] `refugeportcall` (const: 'No')
-- [x] `stsoperation` (const: 'No')
-- [ ] `stslocation` [select] - **C**: only relevant if STS Operation = Yes; crew-entered
-- [x] `sbeengineatberth` (data: StandByEngineLocal, StandByEngineUTC -> iso_datetime_from_local_utc)
-- [x] `mainremarks` (data: Remarks -> auto)
-- [ ] `upcomingPorts` (table stub - emits nothing yet)
-- [ ] `expectedrobandintake` (table stub - emits nothing yet)
+- [x] `voyagenumber` [integer] - map: VoyageName -> extract_digits - **100%**
+- [x] `port` [select] - code: current port call matched to the ports master (code / name / position / port review); blank at sea - **96%**
+- [x] `reporttime` [datetime] - map: LocalTime, UniversalTimeCoordinated -> iso_datetime_from_local_utc - **100%**
+- [x] `vesselcondition` [select] - map: NextVoyageStage, VoyageStage -> map_values; code: overridden from cargo onboard (> 1,000 MT = Laden) - **100%**
+- [x] `latitude` [text] - map: Latitude -> radians_to_lat; code: in-port carry-forward of the last report's fix - **100%**
+- [x] `longitude` [text] - map: Longitude -> radians_to_lon; code: in-port carry-forward of the last report's fix - **100%**
+- [x] `withiniceedge` [select] - map: IsInIceConditions -> bool_to_yesno - **100%**
+- [x] `refugeportcall` [select] - const: 'No' - **100%**
+- [x] `stsoperation` [select] - const: 'No' - **100%**
+- [ ] `stslocation` [select] - **N**: no STS location in the source (STS Operation is fixed to No)
+- [x] `sbeengineatberth` [datetime] - map: StandByEngineLocal, StandByEngineUTC -> iso_datetime_from_local_utc; code: latest value in the window when the report row has none - **85%**
+- [x] `mainremarks` [textarea] - map: Remarks -> auto - **10%**
+- [x] `upcomingPorts` [table] - code: enrich.upcoming_ports - **70%**
+  - columns never filled in the sample: via
+  - via: **N** no source. ETA only when the crew reported one and it is still ahead (about 40% of passage reports). No table when the destination is not in the ports master.
+- [ ] `expectedrobandintake` [table] - **N**: no planned arrival ROB / max intake in the source
 
 **DISTANCE AND VESSEL**
 
-- [x] `cpspeed` (builder: speedorder.py - linked voyages speed order, m/s -> kn)
-- [x] `observeddistancesincelastreport` (data: DistanceOverGround -> meters_to_nm)
-- [x] `mainenginehrs` (data: SteamingTime -> seconds_to_hours)
-- [x] `reportedspeed` (data: AverageSpeedSinceLastReport -> round)
-- [x] `generatorone` (data: eventdata:EngineOperations -> engine_hours)
-- [x] `generatoronekwhrs` (data: eventdata:EngineOperations -> engine_kwh)
-- [x] `generatortwo` (data: eventdata:EngineOperations -> engine_hours)
-- [x] `generatortwokwhrs` (data: eventdata:EngineOperations -> engine_kwh)
-- [x] `generatorthree` (data: eventdata:EngineOperations -> engine_hours)
-- [x] `generatorthreekwhrs` (data: eventdata:EngineOperations -> engine_kwh)
-- [x] `generatorfour` (data: eventdata:EngineOperations -> engine_hours)
-- [x] `generatorfourkwhrs` (data: eventdata:EngineOperations -> engine_kwh)
-- [x] `auxboilerhours` (data: BoilerRunningHours -> seconds_to_hours)
-- [ ] `Incineratorhours` [decimal] - **C**: only incinerator consumption MASS exists, not running hours
-- [ ] `fwgeneratorhours` [decimal] - **C**: no FW-generator running-hours column
-- [x] `fwddraft` (data: DraftFore -> round)
-- [x] `aftdraft` (data: DraftAft -> round)
-- [x] `meandraft` (data: MeanDraft -> round)
-- [x] `dwt` (data: Deadweight -> kg_to_mt)
-- [x] `displacement` (data: Displacement -> kg_to_mt)
-- [ ] `watertype` [select] - **C**: Sea/Fresh/Brackish; crew-entered, no column
-- [x] `cargoonboard` (data: TotalCargoWeight -> kg_to_mt)
+- [x] `cpspeed` [decimal] - code: speedorder.py: the report's linked voyage speed order, m/s -> kn - **64%**
+- [x] `observeddistancesincelastreport` [decimal] - code: window sum of DistanceOverGround since the last report (blank for berth noons) - **100%**
+- [x] `mainenginehrs` [decimal] - code: window SeaPassageTime excluding stoppages (noon at sea / arrival only) - **0%**
+- [x] `reportedspeed` [decimal] - map: DistanceOverGround, DurationSinceLastReport -> speed_from_m_s; code: noon at sea = window average; arrival/departure = AverageSpeedSinceLastReport - **100%**
+- [x] `generatorone` [decimal] - map: eventdata:EngineOperations -> engine_hours _(verify: unit/column still unconfirmed)_ - **30%**
+- [x] `generatoronekwhrs` [decimal] - map: eventdata:EngineOperations -> engine_kwh _(verify: unit/column still unconfirmed)_ - **30%**
+- [x] `generatortwo` [decimal] - map: eventdata:EngineOperations -> engine_hours _(verify: unit/column still unconfirmed)_ - **27%**
+- [x] `generatortwokwhrs` [decimal] - map: eventdata:EngineOperations -> engine_kwh _(verify: unit/column still unconfirmed)_ - **27%**
+- [x] `generatorthree` [decimal] - map: eventdata:EngineOperations -> engine_hours _(verify: unit/column still unconfirmed)_ - **28%**
+- [x] `generatorthreekwhrs` [decimal] - map: eventdata:EngineOperations -> engine_kwh _(verify: unit/column still unconfirmed)_ - **28%**
+- [x] `generatorfour` [decimal] - map: eventdata:EngineOperations -> engine_hours _(verify: unit/column still unconfirmed)_ - **26%**
+- [x] `generatorfourkwhrs` [decimal] - map: eventdata:EngineOperations -> engine_kwh _(verify: unit/column still unconfirmed)_ - **26%**
+- [x] `auxboilerhours` [decimal] - map: BoilerRunningHours -> seconds_to_hours - **91%**
+- [ ] `Incineratorhours` [decimal] - **N**: only incinerator fuel mass exists, no running hours
+- [ ] `fwgeneratorhours` [decimal] - **N**: no fresh-water generator running hours in the source
+- [x] `fwddraft` [decimal] - map: DraftFore -> round; code: carried forward when the row has none - **100%**
+- [x] `aftdraft` [decimal] - map: DraftAft -> round; code: carried forward when the row has none - **100%**
+- [x] `meandraft` [decimal] - map: MeanDraft -> round; code: carried forward when the row has none - **100%**
+- [x] `dwt` [decimal] - map: Deadweight -> kg_to_mt; code: carried forward when the row has none - **100%**
+- [x] `displacement` [decimal] - map: Displacement -> kg_to_mt; code: carried forward when the row has none - **100%**
+- [x] `watertype` [select] - const: 'Salt' - **100%**
+- [x] `cargoonboard` [decimal] - code: last non-empty TotalCargoWeight at/before the report, kg -> MT - **100%**
 
 **TECHNICAL PARAMETERS**
 
-- [x] `aeseaload` (data: eventdata:EngineOperations -> ae_load_kw)
-- [ ] `sterntubelublosttosealtr` [decimal] - **C**: no 'lost to sea' column (only a stern-tube ROB)
-- [x] `robhightbncylinderoilltr` (data: MeCylinderOilHSRob -> auto)
-- [x] `roblowtbncylinderoilltr` (data: MeCylinderOilLSRob -> auto)
-- [x] `robmecrankcaseluboil` (data: MeCirculatingOilRob -> auto)
-- [x] `robaeluboilltr` (data: AeCirculatingOilRob -> auto)
-- [ ] `totalbilgewatertankrobcubm` [decimal] - **C**: no matching column found in the extract
-- [x] `totalbilgewatertankcontentofmax` (data: FillingRatioBilgeTanks -> scale)
-- [x] `totalsludgetankcontentofmax` (data: FillingRatioSludgeTanks -> scale)
-- [x] `totalsludgetankrobcubm` (data: SludgeRob -> auto)
+- [x] `aeseaload` [decimal] - map: eventdata:EngineOperations -> ae_load_kw _(verify: unit/column still unconfirmed)_ - **40%**
+- [ ] `sterntubelublosttosealtr` [decimal] - **N**: only a stern-tube oil ROB exists (one vessel, constant 0.5), no loss figure
+- [x] `robhightbncylinderoilltr` [decimal] - map: MeCylinderOilHSRob -> scale - **47%**
+- [x] `roblowtbncylinderoilltr` [decimal] - map: MeCylinderOilLSRob -> scale - **100%**
+- [x] `robmecrankcaseluboil` [decimal] - map: MeCirculatingOilRob -> scale - **100%**
+- [x] `robaeluboilltr` [decimal] - map: AeCirculatingOilRob -> scale - **100%**
+- [ ] `totalbilgewatertankrobcubm` [decimal] - **N**: bilge is only a filling ratio (%), no volume
+- [x] `totalbilgewatertankcontentofmax` [decimal] - map: FillingRatioBilgeTanks -> scale; code: latest value in the window when the report row has none _(verify: unit/column still unconfirmed)_ - **71%**
+- [x] `totalsludgetankcontentofmax` [decimal] - map: FillingRatioSludgeTanks -> scale; code: latest value in the window when the report row has none _(verify: unit/column still unconfirmed)_ - **71%**
+- [x] `totalsludgetankrobcubm` [decimal] - map: SludgeRob -> auto; code: latest value in the window when the report row has none - **71%**
 
 **WEATHER**
 
-- [x] `airtemp` (data: eventdata:Weather.AirTemperature -> kelvin_to_celsius)
-- [x] `seatemp` (data: eventdata:Weather.SeaWaterTemperature -> kelvin_to_celsius)
-- [x] `barpressure` (data: eventdata:Weather.BarometricPressure -> pa_to_bar)
-- [x] `mainwindforce` (data: eventdata:Weather.WindSpeedBft -> round)
-- [x] `winddirection` (data: eventdata:Weather.WindDir -> radians_to_degrees)
-- [ ] `swell` [select] - **C**: eventdata Weather.Swell1* null in the sample
-- [ ] `swellheight` [decimal] - **C**: eventdata Weather.Swell1WaveHeight null in the sample
-- [ ] `swelldirection` [select] - **C**: eventdata Weather.Swell1WaveDir null in the sample
-- [ ] `mainseastate` [select] - **C**: sea-state code not present in the extract
-- [x] `seaheight` (data: eventdata:Weather.WindWaveHeight -> round)
-- [ ] `seadirection` [select] - **C**: sea direction not present in the extract
+- [x] `airtemp` [decimal] - map: eventdata:Weather.AirTemperature -> kelvin_to_celsius - **42%**
+- [x] `seatemp` [decimal] - map: eventdata:Weather.SeaWaterTemperature -> kelvin_to_celsius - **18%**
+- [x] `barpressure` [decimal] - map: eventdata:Weather.BarometricPressure -> pa_to_bar - **40%**
+- [x] `mainwindforce` [select] - map: eventdata:Weather.WindSpeedBft -> ms_to_beaufort - **42%**
+- [x] `winddirection` [select] - map: eventdata:Weather.WindDir -> radians_to_degrees - **41%**
+- [x] `swell` [select] - map: eventdata:Weather.Swell1WaveHeight, Weather.Swell1WavePeriod -> swell_code - note: needs a swell height AND period; swell is reported on a minority of reports - **6%**
+- [x] `swellheight` [decimal] - map: SwellHeight -> round, else eventdata:Weather.Swell1WaveHeight - note: swell is reported on a minority of reports (mostly 5 vessels) - **7%**
+- [x] `swelldirection` [select] - map: SwellDirection -> radians_to_degrees, else eventdata:Weather.Swell1WaveDir - note: swell is reported on a minority of reports (mostly 5 vessels) - **2%**
+- [x] `mainseastate` [select] - map: eventdata:Weather.WindWaveHeight -> douglas_sea_state - **42%**
+- [x] `seaheight` [decimal] - map: eventdata:Weather.WindWaveHeight -> round - **42%**
+- [ ] `seadirection` [select] - **H**: on hold: WindWaveDir is never filled; could assume the wind direction
 
 **EVENTS**
 
-- [ ] `inporteventrobdetails` (table stub - emits nothing yet)
+- [x] `inporteventrobdetails` [table] - code: aggregate.py: events in the window (maneuvers / cargo ops / idle) with prorated fuel - **86%**
+  - columns never filled in the sample: remarks
+  - remarks: **N** free text, no source. Start position is only set for logged events (cargo / idle slices have no fix of their own).
 
 **BUNKER ROB**
 
-- [x] `inportbunkerrobdetails` (table: bunker_rob)
-- [ ] `twentyfourhrsotherconstypereasonduration` [textarea] - **C**: free-text remark; no data source
-
-**SCRUBBER**
-
-- [ ] `scrubberinoperation` [select] - **C**: scrubber columns empty (0/43); vessel likely has none - could default No
-- [ ] `currentmodeofscrubber` [select] - **C**: scrubber columns empty (0/43); vessel likely has none
+- [x] `inportbunkerrobdetails` [table] - code: aggregate.py FUEL_SPEC: ROB + consumption per machine, grade-TOTAL columns, kg -> MT - **100%**
+  - columns never filled in the sample: viscosity, lcv, maneuver, loaddischarge, deballast, incinerator, cargoheating, tankcleaning, others, flushing
+  - Operation-based columns (maneuver, loaddischarge, deballast, cargoheating, tankcleaning, flushing): **H** on hold - FuelConsumptions.ReasonKey has the split; needs a no-double-count decision.
+  - lcv / viscosity: **H** on hold - per-BDN values exist; needs the BDN-in-use decision.
+  - Blend (biofuel) ROB / consumption: **H** on hold: blend / biofuel handling (needs the blend register + fuel-type code).
+- [ ] `twentyfourhrsotherconstypereasonduration` [textarea] - **H**: on hold: could be text from FuelConsumptions reasons
 
 **SLOPS AND FRESH WATER**
 
-- [x] `slopsrob` (data: SlopRob -> round)
-- [ ] `slopswater` [decimal] - **C**: only total SlopRob exists (empty here); water/oil split is a desk entry
-- [x] `freshwaterreceived` (data: FreshWaterBunkered -> round)
-- [x] `dailyfwproduction` (data: FreshWaterProduced -> round)
-- [ ] `charterercleaningchemicalsrob` [decimal] - **C**: charterer/cargo desk entry; no column
-- [ ] `slopsoil` [decimal] - **C**: only total SlopRob exists (empty here); water/oil split is a desk entry
-- [x] `freshwaterrob` (data: FreshWaterRob -> round)
-- [x] `freshwaterconsumed` (data: FreshWaterConsumptionDrinking, FreshWaterConsumptionTechnical, FreshWaterConsumptionWashing, FreshWaterConsumptionMiscellaneous -> sum)
-- [ ] `charterercleaningkitonboard` [checkbox] - **C**: charterer/cargo desk entry; no column
+- [x] `slopsrob` [decimal] - map: SlopRob -> round - note: SlopRob: 7 rows on one vessel in two years - **0%**
+- [ ] `slopswater` [decimal] - **N**: only a total SlopRob (7 rows, one vessel); no water/oil split
+- [x] `freshwaterreceived` [decimal] - map: FreshWaterBunkered -> round; code: window sum when the report row has none - note: only when water was received - **2%**
+- [x] `dailyfwproduction` [decimal] - map: FreshWaterProduced -> round; code: window sum when the report row has none - **14%**
+- [ ] `charterercleaningchemicalsrob` [decimal] - **N**: charterer desk entry; not in the source
+- [ ] `slopsoil` [decimal] - **N**: only a total SlopRob (7 rows, one vessel); no water/oil split
+- [x] `freshwaterrob` [decimal] - map: FreshWaterRob -> round; code: latest value in the window when the report row has none - **85%**
+- [x] `freshwaterconsumed` [decimal] - map: FreshWaterConsumptionDrinking, FreshWaterConsumptionTechnical, FreshWaterConsumptionWashing, FreshWaterConsumptionMiscellaneous -> sum; code: window sum when the report row has none - **72%**
+- [ ] `charterercleaningkitonboard` [checkbox] - **N**: charterer desk entry; not in the source
 
 **BERTHING-UNBERTHING DETAILS**
 
-- [ ] `berthingdetails` (table stub - emits nothing yet)
+- [x] `berthingdetails` [table] - code: enrich.berthing_details - **89%**
+  - columns never filled in the sample: berthnameship, ltallfast
+  - ltallfast: **N** no all-fast time in the source. berthnameship: **N** the source has one free-text terminal/berth value, sent as terminalnamests. Tugs only when recorded (~4%).
 
 **FUEL CHANGEOVER**
 
-- [ ] `fuelchangeoverrob` (table stub - emits nothing yet)
+- [x] `fuelchangeoverrob` [table] - code: aggregate.py: Begin/EndFuelChangeOver pairs clipped to the window - **0%**
 
 **IGS / HEATING / CLEANING INFORMATION**
 
-- [x] `igsrunninghours` (data: InertGasGeneratorOperatingHours -> seconds_to_hours)
-- [ ] `hourscargotankheatingmaintained` [decimal] - **C**: cargo-tank op; crew-entered
-- [ ] `numberoftanksheatingmaintained` [integer] - **C**: cargo-tank op; crew-entered
-- [ ] `hourscargotankheatingincreased` [decimal] - **C**: cargo-tank op; crew-entered
-- [ ] `numberoftanksheatingincreased` [integer] - **C**: cargo-tank op; crew-entered
-- [ ] `hourscargotankscleaned` [decimal] - **C**: cargo-tank op; crew-entered
-- [ ] `numberoftankscleaned` [decimal] - **C**: cargo-tank op; crew-entered
+- [x] `igsrunninghours` [decimal] - map: InertGasGeneratorOperatingHours -> seconds_to_hours; code: window sum when the report row has none - note: only while the IGS ran (in port) - **10%**
+- [ ] `hourscargotankheatingmaintained` [decimal] - **N**: cargo-tank heating/cleaning is not in the source
+- [ ] `numberoftanksheatingmaintained` [integer] - **N**: cargo-tank heating/cleaning is not in the source
+- [ ] `hourscargotankheatingincreased` [decimal] - **N**: cargo-tank heating/cleaning is not in the source
+- [ ] `numberoftanksheatingincreased` [integer] - **N**: cargo-tank heating/cleaning is not in the source
+- [ ] `hourscargotankscleaned` [decimal] - **N**: cargo-tank heating/cleaning is not in the source
+- [ ] `numberoftankscleaned` [decimal] - **N**: cargo-tank heating/cleaning is not in the source
 
 **SHORE-SIDE ELECTRICITY (AT BERTH)**
 
-- [x] `shoreelectricitykwhrs` (data: ShorePowerWork -> divide)
-- [x] `shoreelectricityrunninghrs` (data: ShorePowerDuration -> seconds_to_hours)
+- [x] `shoreelectricitykwhrs` [decimal] - map: ShorePowerWork -> divide _(verify: unit/column still unconfirmed)_ - note: ShorePowerWork is never populated on the Eagle fleet - **0%**
+- [x] `shoreelectricityrunninghrs` [decimal] - map: ShorePowerDuration -> seconds_to_hours; code: window sum when the report row has none - note: ShorePowerDuration only while on shore power (rare) - **0%**
 
 **MASTER'S NAME**
 
-- [x] `firstname` (auto: officers / vessel config)
-- [x] `lastname` (auto: officers / vessel config)
+- [x] `firstname` [text] - code: officers extract (Master in command at the report time), else vessel config - **80%**
+- [x] `lastname` [text] - code: officers extract (Master in command at the report time), else vessel config - **80%**
 
 ## BUNKER  (BunkerReportForm) - 24 fields
 
 
 **Vessel**
 
-- [x] `imo` (auto: from form HTML)
-- [x] `vesselName` (auto: from form HTML)
-- [x] `vesselCode` (auto: from form HTML)
-- [x] `formIdentifier` (auto: from form HTML)
-- [x] `refId` (auto: from form HTML)
-- [x] `clientIds` (auto: from form HTML)
-- [x] `principalId` (auto: from form HTML)
-- [x] `isBarge` (auto: from form HTML)
-- [x] `clientName` (auto: from form HTML)
+- [x] `imo` [text] - auto: form HTML - **100%**
+- [x] `vesselName` [text] - auto: form HTML - **100%**
+- [x] `vesselCode` [text] - auto: form HTML - **100%**
+- [x] `formIdentifier` [text] - auto: form HTML - **100%**
+- [x] `refId` [text] - auto: form HTML - **100%**
+- [x] `clientIds` [text] - auto: form HTML - **100%**
+- [x] `principalId` [text] - auto: form HTML - **100%**
+- [x] `isBarge` [text] - auto: form HTML - **100%**
+- [x] `clientName` [text] - auto: form HTML - **100%**
 
 **VOYAGE**
 
-- [ ] `voyagenumber` [integer] - **C**: bunker: needs the bunkering voyage context (fuels extract empty)
-- [ ] `port` [select] - **C**: bunker: bunkering port; fuels extract empty
-- [ ] `Supplier` [select] - **C**: bunker: eventdata.BunkeringDetails, only on an actual bunkering
-- [x] `bargename` (data: BdnLocation -> auto)
-- [ ] `bargealongside` [datetime] - **C**: bunker: eventdata.BunkeringDetails barge times, only on a bunkering
-- [ ] `bunkerhoseconnected` [datetime] - **C**: bunker: eventdata.BunkeringDetails, only on a bunkering
-- [ ] `commencedbunkering` [datetime] - **C**: bunker: eventdata.BunkeringDetails, only on a bunkering
-- [x] `reporttime` (data: BdnDateTime -> iso_datetime)
-- [ ] `bunkerhosedisconnected` [datetime] - **C**: bunker: eventdata.BunkeringDetails, only on a bunkering
-- [ ] `bargecasteoff` [datetime] - **C**: bunker: eventdata.BunkeringDetails, only on a bunkering
-- [ ] `gsfueltypeandquantity` (table stub - emits nothing yet)
-- [ ] `bdnbiofuel` (table stub - emits nothing yet)
-- [x] `mainremarks` (const: '')
+- [x] `voyagenumber` [integer] - code: pipeline: the Bunkering event's VoyageName, digits kept verbatim (new: on 222 of 224 archived bunkerings; the % below predates it) - **0%**
+- [x] `port` [select] - code: pipeline: fuels.BdnLocation matched to the ports master, else nearest port / port review - **98%**
+- [ ] `Supplier` [select] - **E**: BunkeringDetails is empty in all 26,555 event reports (the pipeline reads it when present)
+- [ ] `bargename` [text] - **E**: BunkeringDetails is empty in all 26,555 event reports (the pipeline reads it when present)
+- [ ] `bargealongside` [datetime] - **E**: BunkeringDetails is empty in all 26,555 event reports (the pipeline reads it when present)
+- [ ] `bunkerhoseconnected` [datetime] - **E**: BunkeringDetails is empty in all 26,555 event reports (the pipeline reads it when present)
+- [ ] `commencedbunkering` [datetime] - **E**: BunkeringDetails is empty in all 26,555 event reports (the pipeline reads it when present)
+- [x] `reporttime` [datetime] - code: pipeline: the matched Bunkering event's LocalTime + offset - **100%**
+- [ ] `bunkerhosedisconnected` [datetime] - **E**: BunkeringDetails is empty in all 26,555 event reports (the pipeline reads it when present)
+- [ ] `bargecasteoff` [datetime] - **E**: BunkeringDetails is empty in all 26,555 event reports (the pipeline reads it when present)
+- [x] `gsfueltypeandquantity` [table] - code: pipeline: fuels BDN rows (type, BDN no., density, sulphur %, viscosity cSt) + Bunkering masses - **100%**
+  - Blend BDNs are mislabelled as the light fuel with no quantity: **H** on hold: blend / biofuel handling (needs the blend register + fuel-type code).
+- [ ] `bdnbiofuel` [table] - **H**: on hold: blend / biofuel handling (needs the blend register + fuel-type code)
+- [x] `mainremarks` [textarea] - const: '' - **0%**
 
 **MASTER'S NAME**
 
-- [x] `firstname` (auto: officers / vessel config)
-- [x] `lastname` (auto: officers / vessel config)
+- [x] `firstname` [text] - code: officers extract / vessel config - **89%**
+- [x] `lastname` [text] - code: officers extract / vessel config - **89%**

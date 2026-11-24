@@ -52,6 +52,9 @@ class FormSpec:
     fields: dict[str, FieldSpec]
     recipient_general: str = DEFAULT_GENERAL_EMAIL
     recipient_abb: str = DEFAULT_ABB_EMAIL
+    # UTC offsets (minutes) in the form's time-zone dropdown (window.TimeZoneList).
+    # None = the HTML has no list (then no offset check is possible).
+    timezone_offsets: frozenset[int] | None = None
 
     def field_names(self) -> list[str]:
         return list(self.fields)
@@ -177,7 +180,77 @@ def parse_form(html: str, form_id: str) -> FormSpec:
     return FormSpec(
         form_id=form_id, metadata=metadata, fields=fields,
         recipient_general=general, recipient_abb=abb,
+        timezone_offsets=_timezone_offsets(html),
     )
+
+
+_DT_WITH_OFFSET = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?([+-])(\d{2}):(\d{2})$")
+# the report's own date/time: an invalid offset here HOLDS the whole form
+PRIMARY_DATETIME_FIELDS = ("reporttime",)
+
+
+def enforce_timezone_offsets(fo: dict, spec: FormSpec) -> tuple[str | None, list[str]]:
+    """Allow only offsets the form's dropdown offers. Every 'YYYY-MM-DDTHH:MM[:SS]±HH:MM'
+    string in the form object (top level and table rows) is checked against
+    spec.timezone_offsets:
+      * the report's own time (PRIMARY_DATETIME_FIELDS) -> returns a hold reason; the
+        caller must not send the form;
+      * any other datetime -> the value is removed (left blank) and named in the
+        returned notes, so one bad secondary time never reaches the form.
+    Returns (hold_reason or None, notes). fo is changed in place."""
+    allowed = spec.timezone_offsets
+    if not allowed:
+        return None, []
+    hold, notes = None, []
+
+    def bad(v) -> int | None:
+        m = _DT_WITH_OFFSET.match(v) if isinstance(v, str) else None
+        if not m:
+            return None
+        off = (int(m.group(2)) * 60 + int(m.group(3))) * (1 if m.group(1) == "+" else -1)
+        return None if off in allowed else off
+
+    def label(off: int) -> str:
+        return f"{'+' if off >= 0 else '-'}{abs(off) // 60:02d}:{abs(off) % 60:02d}"
+
+    def walk(obj, path: str):
+        nonlocal hold
+        items = obj.items() if isinstance(obj, dict) else enumerate(obj)
+        for k, v in list(items):
+            p = f"{path}.{k}" if path else str(k)
+            if isinstance(v, (dict, list)):
+                walk(v, p)
+                continue
+            off = bad(v)
+            if off is None:
+                continue
+            if not path and k in PRIMARY_DATETIME_FIELDS:
+                hold = (f"{k} {v}: offset {label(off)} is not in the form's time-zone list "
+                        f"(GMT-12:00..GMT+14:00)")
+            else:
+                if isinstance(obj, dict):
+                    del obj[k]
+                else:
+                    obj[k] = ""
+                notes.append(f"{p} {v}: offset {label(off)} not in the form's time-zone list - left blank")
+
+    walk(fo, "")
+    return hold, notes
+
+
+def _timezone_offsets(html: str) -> frozenset[int] | None:
+    """The offsets the form's time-zone dropdown offers: window.TimeZoneList =
+    [{"value": -720, "label": "GMT-12:00"}, ...] (minutes). 41 values from -12:00 to
+    +14:00 in the current forms, including -09:30, +05:45, +12:45 and the like."""
+    import json
+
+    m = re.search(r"\bTimeZoneList\s*=\s*(\[.*?\])\s*[;,\n]", html, re.S)
+    if not m:
+        return None
+    try:
+        return frozenset(int(x["value"]) for x in json.loads(m.group(1)))
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 @lru_cache(maxsize=8)

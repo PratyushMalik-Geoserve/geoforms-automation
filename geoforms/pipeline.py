@@ -157,6 +157,11 @@ def _window_rows(store: Datastore, report_row: dict) -> list[dict]:
     return picked or [report_row]
 
 
+def _utc_key(row: dict | None) -> str:
+    """Sortable UTC of a report row ('' when there is none)."""
+    return str((row or {}).get("UniversalTimeCoordinated") or "")[:19]
+
+
 def _seed_sent_bunkers(settings: Settings, vessel_key: str, st) -> list[str]:
     """One-off migration of a state written before per-bunker tracking: the bunkers
     that state's watermark (last_bdn_time) stands for, i.e. the BdnDateTimes in
@@ -405,6 +410,14 @@ def _deliver(vessel, settings, report, report_row, store, spec, mapping, dry_run
     for _k, _v in (form_overrides or {}).items():
         if _v and _k in spec.fields:
             fo[_k] = _v
+    # Only offsets the form's time-zone dropdown offers may go out: a bad report
+    # time holds the form, a bad secondary time is left blank (formspec).
+    from .formspec import enforce_timezone_offsets
+    tz_hold, tz_notes = enforce_timezone_offsets(fo, spec)
+    build.warnings = list(build.warnings or []) + tz_notes
+    if tz_hold:
+        return RunResult(True, vessel.key, report, stem, f"{message} — HELD: {tz_hold}",
+                         held=True, verify_notes=build.verify_notes, warnings=build.warnings)
     code = codegen.encrypt_form_object(fo)
     subject = emailbody.subject_for(fo, settings.email.get("subject_prefix", "Geoserve Forms"))
     as_html = settings.email.get("body_format", "html") == "html"
@@ -706,7 +719,10 @@ def run_new_reports(
                         # what was sent stays the call's port (portcalls step 0)
                         store.port_calls.lock(*res.port_call,
                                               form=f"{r.get('EventType')} {str(r.get('LocalTime'))[:16]}")
-                    st.last_report = r
+                    # a backfill / re-send of OLD reports must not move the
+                    # snapshot back in time: the daily run continues from it
+                    if _utc_key(r) >= _utc_key(st.last_report):
+                        st.last_report = r
                     st.last_reporting_time = max(st.last_reporting_time or "", rt(r))
                     save_state(vessel_key, st)
                     cnt["sent"] += 1

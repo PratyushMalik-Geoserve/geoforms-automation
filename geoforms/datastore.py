@@ -50,6 +50,9 @@ class Datastore:
                 df = pd.read_csv(csv, dtype=str, keep_default_na=True, low_memory=False)
             except pd.errors.EmptyDataError:
                 df = pd.DataFrame()
+            # known source defects (pre-2025 local times 8 h early), in memory only
+            from .sourcefix import apply as _fix_source
+            df = _fix_source(csv.stem, df)
             for key in _aliases(csv.stem):
                 frames[key] = df
         return cls(frames)

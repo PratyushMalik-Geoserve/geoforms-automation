@@ -1,0 +1,361 @@
+# =============================================================================
+#  forms-ingestion-simulator — template column catalogue  (v1, 2026-11-27)
+#
+#  The single mapping definition (spec D22) for the gp-internal module:
+#    * the template generator builds a vessel's workbook from it + the vessel's form HTML;
+#    * the workbook reader maps columns back to form fields with it (via the _meta sheet);
+#    * the Mapping page renders it;
+#    * the validator takes its type / format / range rules from it (spec 7.7).
+#
+#  What is CURATED here vs DERIVED from the vessel's form at generation time:
+#    curated  : key columns, column headers kept from the base template v3 (Nov 18),
+#               formats and ranges (from the base template's README sheet), option groups,
+#               fields that must never be asked for (computed by the form / derived by the module),
+#               and the conditional-required rules (conditions:).
+#    derived  : which fields exist (only fields in the vessel's own form get a column), each
+#               field's type, precision, select options, form label and required flag, the
+#               fuel types (fuel-group headers), and every field NOT listed here (it gets a
+#               generic column headed with its form label).
+#
+#  Sources: base template "ExcelDataIngestion_Template_v3 updated nov 18" (README sheet),
+#  mappings/excel/columns.yaml, and the 55 form HTMLs under forms/ (inventory 2026-11-27).
+#  Scope: Noon, Arrival, Departure and Bunker forms.
+# =============================================================================
+version: 1
+
+conventions:
+  datetime:
+    format: "dd-mm-yyyy HH:MM±HH:MM"          # the form's date picker (dd-mm-yy) + HH:mm + time zone
+    example: "09-12-2024 06:30+03:00"
+    offsets: "must be one of the vessel form's TimeZoneList values"
+    note: >-
+      The base template's README says yyyy-mm-dd; the form's own format wins (spec D7).
+      Text in yyyy-mm-dd with an offset is offered fix F3. A cell with no offset is an error.
+  latitude:  {format: "DD° MM' SS\" N|S", example: "23° 24' 15\" N", range: "0–90°, minutes and seconds < 60"}
+  longitude: {format: "DDD° MM' SS\" E|W", example: "038° 25' 14\" E", range: "0–180°, minutes and seconds < 60"}
+  biofuel_prefix: "biofuel"                    # fuel-group header "biofuel <name>" (spec W04)
+  decimals: "rounded to the form's precision for that field when the form is built"
+  rows: >-
+    One row per report. A report with events has one MAIN row (Event Type blank) plus one
+    row per event with the same Report Date/Time and Form Identifier.
+
+sheets:
+  report:  {name: "Vessel Report Template", title_row: 1, band_row: 2, header_row: 3, first_data_row: 4}
+  bunker:  {name: "Bunker reports",         title_row: 1, band_row: 2, header_row: 3, first_data_row: 4}
+  # One sheet per extra form table in scope. Each row = one table row, linked to its report.
+  tables:
+    fuelchangeoverrob: {name: "Fuel Changeover",  forms: [Noon, Arrival, Departure]}
+    berthingdetails:   {name: "Berthing Details", forms: [Departure]}
+  readme:     {name: "README"}
+  fuel_types: {name: "Fuel Types"}
+  lists:      {name: "_lists", hidden: true}   # dropdown sources too long for an inline list
+  meta:       {name: "_meta",  hidden: true}   # header -> binding map the reader trusts (spec 9.1)
+
+# -----------------------------------------------------------------------------
+#  Report sheet
+# -----------------------------------------------------------------------------
+report:
+  # Always first, always present, in this order.
+  keys:
+    - {header: "IMO Number",       bind: "key:imo",            type: integer, digits: 7, required: always}
+    - {header: "Voyage No",        bind: "field:voyagenumber", type: integer, min: 1,    required: always}
+    - {header: "Report Date/Time", bind: "field:reporttime",   type: datetime,           required: always}
+    - {header: "Form Identifier",  bind: "key:formIdentifier", type: enum, values: [Noon, Arrival, Departure], required: always}
+    - {header: "Location",         bind: "key:location",       type: enum, values: [N, S], required: "Noon",
+       note: "N = at sea, S = in port. Decides Noon At Sea vs Noon In Port. Arrival is at sea, Departure in port."}
+    - {header: "Port",             bind: "field:port",         type: port,
+       required: "Arrival, Departure, and Noon with Location S", note: "Exact name or UNLOCODE from the GeoPerform Ports list of the chosen environment."}
+
+  # Fields with a header kept from the base template. Only emitted when the vessel's form has the field.
+  # type/precision/options come from the form unless given here. Checks (spec 7.7): min / max / max_length
+  # are hard limits (Error, also enforced by the Excel validation); warn_min / warn_max are plausibility
+  # limits (Warning only).
+  columns:
+    - {header: "SBE At Berth",                    field: sbeengineatberth, type: datetime}
+    - {header: "Latitude",                        field: latitude,  type: latitude}
+    - {header: "Longitude",                       field: longitude, type: longitude}
+    - {header: "Within Ice Edge",                 field: withiniceedge}
+    - {header: "Refuge Port Call",                field: refugeportcall}
+    - {header: "Vessel Condition",                field: vesselcondition}
+    - {header: "Remarks",                         field: mainremarks, max_length: 500}
+    - {header: "CP Speed",                        field: cpspeed, min: 0, unit: kn}
+    - {header: "Observed Distance",               field: observeddistancesincelastreport, min: 0, unit: nm}
+    - {header: "Engine Distance",                 field: enginedistance, min: 0, unit: nm}
+    - {header: "Dist By Speed Log",               field: distbyspeedlognm, min: 0, unit: nm}
+    - {header: "Slip",                            field: slip, min: -100, max: 100, unit: "%"}
+    - {header: "Main Engine Hrs",                 field: mainenginehrs, min: 0, unit: h}
+    - {header: "Steaming Hrs",                    field: steaminghours, min: 0, unit: h}
+    - {header: "Obs Speed",                       field: reportedspeed, min: 0, unit: kn}
+    - {header: "Average KW",                      field: averagekw, min: 0, unit: kW}
+    - {header: "RPM",                             field: averagerpm, min: 0, unit: rpm,
+       note: "Average main engine RPM (base template column FN). Not the turbocharger RPM."}
+    - {header: "Main Engine Revs",                field: mainenginerevs, min: 0, note: "Total main engine revolutions in the period."}
+    - {header: "Main Engine KWhrs",               field: mainenginekwhrs, min: 0, unit: kWh, note: "Base template column FM."}
+    - {header: "ME Output %",                     field: meoutput, min: 0, max: 100, unit: "%"}
+    - {header: "Gen FW Hrs",                      field: fwgeneratorhours, min: 0, unit: h}
+    - {header: "Avg Cargo Temp (°C)",             field: avgcargotemp, unit: "°C"}
+    - {header: "Heading",                         field: heading, type: integer, min: 0, max: 360, unit: "°"}
+    - {header: "Aux Boiler Hrs",                  field: auxboilerhours, min: 0, unit: h}
+    - {header: "Incinerator Hrs",                 field: Incineratorhours, min: 0, unit: h}
+    - {header: "FWD Draft (m)",                   field: fwddraft, min: 0, warn_max: 30, unit: m}
+    - {header: "AFT Draft (m)",                   field: aftdraft, min: 0, warn_max: 30, unit: m}
+    - {header: "Mean Draft (m)",                  field: meandraft, min: 0, warn_max: 30, unit: m,
+       note: "Base template column 'MID Draft (m)'; the form field is Mean Draft."}
+    - {header: "MID Draft (m)",                   field: middraft, min: 0, warn_max: 30, unit: m,
+       note: "Only on forms that have a separate Mid Draft field (LNG Departure)."}
+    - {header: "Cargo Quantity (MT)",             field: cargoonboard, min: 0, unit: MT}
+    - {header: "DWT (MT)",                        field: dwt, min: 0, unit: MT}
+    - {header: "Displacement (MT)",               field: displacement, min: 0, unit: MT}
+    - {header: "Miles in SECA",                   field: milesinseca, min: 0, unit: nm}
+    - {header: "Water Type",                      field: watertype}
+    - {header: "Torque (kNm)",                    field: metorque, min: 0, unit: kNm}
+    - {header: "Turbocharger RPM",                field: metchrgrrpm, min: 0, unit: rpm}
+    - {header: "Air Cooler Temp In (°C)",         field: meaircoolerairtempindegc, unit: "°C"}
+    - {header: "Air Cooler Temp Out (°C)",        field: meaircoolerairtempoutdegc, unit: "°C"}
+    - {header: "Water In Air Cooler In (°C)",     field: meaircoolerwatertempin, unit: "°C"}
+    - {header: "Water In Air Cooler Out (°C)",    field: meaircoolerwatertempout, unit: "°C"}
+    - {header: "Drop After Air Cooler (°C)",      field: dropafteraircooler, unit: "°C"}
+    - {header: "Scavenge Air Pressure (bar)",     field: scavengeairpressuremmwg, min: 0, unit: bar, scale: 10197.16,
+       note: "Entered in bar; the form field is mmWg (× 10197.16, 1 decimal)."}
+    - {header: "Exhaust Gas Temp In (°C)",        field: egbexhgastempin, unit: "°C"}
+    - {header: "Exhaust Gas Temp Out (°C)",       field: egbexhgastempoutdegc, unit: "°C"}
+    - {header: "Fuel Temp At Flow Meter (°C)",    field: fueltempatflowmeter, unit: "°C"}
+    - {header: "Aux Eng Sea Load (KW)",           field: aeseaload, min: 0, unit: kW}
+    - {header: "Stern Tube Lub Lost To Sea (L)",  field: sterntubelublosttosealtr, min: 0, unit: L}
+    - {header: "ROB High TBN Cylinder Oil (L)",   field: robhightbncylinderoilltr, min: 0, unit: L}
+    - {header: "ROB Low TBN Cylinder Oil (L)",    field: roblowtbncylinderoilltr, min: 0, unit: L}
+    - {header: "ROB Crankcase Lub Oil (L)",       field: robmecrankcaseluboil, min: 0, unit: L}
+    - {header: "ROB Aux Lub Oil (L)",             field: robaeluboilltr, min: 0, unit: L}
+    - {header: "Total Bilge Water ROB (m³)",      field: totalbilgewatertankrobcubm, min: 0, unit: "m³"}
+    - {header: "Bilge Water Tank Level (% max)",  field: totalbilgewatertankcontentofmax, min: 0, max: 100, unit: "%"}
+    - {header: "Sludge Tank Level (% max)",       field: totalsludgetankcontentofmax, min: 0, max: 100, unit: "%"}
+    - {header: "Total Sludge ROB (m³)",           field: totalsludgetankrobcubm, min: 0, unit: "m³"}
+    - {header: "Air Temp (°C)",                   field: airtemp, warn_min: -60, warn_max: 60, unit: "°C"}
+    - {header: "Sea Temp (°C)",                   field: seatemp, warn_min: -5, warn_max: 40, unit: "°C"}
+    - {header: "Baro Pressure (mbar)",            field: barpressure, warn_min: 870, warn_max: 1090, unit: mbar}
+    - {header: "Wind Force (Beaufort)",           field: mainwindforce}
+    - {header: "Wind Direction",                  field: winddirection}
+    - {header: "Swell (Douglas)",                 field: swell}
+    - {header: "Swell Height (m)",                field: swellheight, min: 0, warn_max: 30, unit: m}
+    - {header: "Swell Direction",                 field: swelldirection}
+    - {header: "Sea State (Douglas)",             field: mainseastate}
+    - {header: "Sea Height (m)",                  field: seaheight, min: 0, warn_max: 30, unit: m}
+    - {header: "Sea Direction",                   field: seadirection}
+    - {header: "24Hr Other Consumption Details",  field: twentyfourhrsotherconstypereasonduration}
+    - {header: "Scrubber In Operation",           field: scrubberinoperation}
+    - {header: "Slops ROB (m³)",                  field: slopsrob, min: 0, unit: "m³"}
+    - {header: "Slops Water (m³)",                field: slopswater, min: 0, unit: "m³"}
+    - {header: "Fresh Water Received (MT)",       field: freshwaterreceived, min: 0, unit: MT}
+    - {header: "Daily FW Production",             field: dailyfwproduction, min: 0, unit: "MT/day"}
+    - {header: "Charterer Cleaning Chemicals ROB", field: charterercleaningchemicalsrob, min: 0}
+    - {header: "Slops Oil (m³)",                  field: slopsoil, min: 0, unit: "m³"}
+    - {header: "Fresh Water ROB (MT)",            field: freshwaterrob, min: 0, unit: MT}
+    - {header: "Charterer Cleaning Kit Onboard",  field: charterercleaningkitonboard}
+    - {header: "Officer First Name",              field: firstname, max_length: 100}
+    - {header: "Officer Last Name",               field: lastname, max_length: 100}
+    # LNG and twin-engine headers already used by the LNG workbooks (kept for continuity)
+    - {header: "LNG Volume Remaining Onboard (m3)", field: lngvolumeremainingonboard, min: 0, unit: "m³"}
+    - {header: "Daily Boil Off Gas Generated (m3)", field: boiloffgasconsumed, min: 0, unit: "m³"}
+    - {header: "NBOG (source flag)", bind: "valuemap:typeofboiloff", type: enum, values: ["Yes", "No"],
+       note: "Yes → NBOG, No → NBOG plus FBOG, blank → NBOG (Type of Boil Off)."}
+    - {header: "Main Engine Hrs (ME1)",           field: mainengineonehours, min: 0, unit: h}
+    - {header: "Average KW (ME1)",                field: averagekwmeone, min: 0, unit: kW}
+    - {header: "Average RPM (ME1)",               field: averagerpmmeone, min: 0, unit: rpm}
+    - {header: "ME Output % (ME1)",               field: meoneoutput, min: 0, max: 100, unit: "%"}
+    - {header: "Torque (kNm) (ME1)",              field: meonetorquenm, min: 0, unit: kNm, scale: 1000,
+       note: "Entered in kNm; the form field is Nm (× 1000)."}
+    - {header: "Main Engine 2 Hours",             field: mainenginetwohours, min: 0, unit: h}
+    - {header: "Average RPM (ME2)",               field: averagerpmmetwo, min: 0, unit: rpm}
+    - {header: "Average KW (ME2)",                field: averagekwmetwo, min: 0, unit: kW}
+  # Every other field of the vessel's report forms gets a generic column (header = form label),
+  # grouped by form section, unless excluded below.
+
+  # Row rules below are the form's table logic, the same in every build (form-workflow analysis,
+  # docs/fis-template/form-workflow/conditional_required_rules.md §B).
+  events:      # columns used on EVENT rows (Event Type filled)
+    - {header: "Event Type",               bind: "event:eventtype", type: enum_from_form,
+       required: "Conditional: on event rows. Noon In Port and every Departure need at least one in-port event.",
+       note: "One of the form's event types: at-sea list on Noon At Sea / Arrival, in-port list on Noon In Port / Departure."}
+    - {header: "Event Obs Distance (NM)",  bind: "event:observeddistance", type: decimal, min: 0, unit: nm,
+       required: "Conditional: on event rows, except IDLE IN PORT (the form clears it)"}
+    - {header: "Event Start Date/Time",    bind: "event:startTime", type: datetime,
+       required: "Conditional: on event rows",
+       note: "From the 2nd event on, the form sets the start to the previous event's end."}
+    - {header: "Event End Date/Time",      bind: "event:endTime",   type: datetime, required: "Conditional: on event rows"}
+    - {header: "Event Start Latitude",     bind: "event:startlatitude",  type: latitude,
+       required: "Conditional: when Event Type = NAVIGATING IN ICE", note: "Otherwise leave blank: the form disables it."}
+    - {header: "Event Start Longitude",    bind: "event:startlongitude", type: longitude,
+       required: "Conditional: when Event Type = NAVIGATING IN ICE", note: "Otherwise leave blank: the form disables it."}
+    - {header: "Event End Latitude",       bind: "event:endlatitude",    type: latitude,
+       required: "Conditional: when Event Type = NAVIGATING IN ICE", note: "Otherwise leave blank: the form disables it."}
+    - {header: "Event End Longitude",      bind: "event:endlongitude",   type: longitude,
+       required: "Conditional: when Event Type = NAVIGATING IN ICE", note: "Otherwise leave blank: the form disables it."}
+    - {header: "Event Remarks",            bind: "event:remarks", type: text, max_length: 500}
+
+  upcoming_port:  # first row of the form's Upcoming Ports table (projected speed is calculated by the form)
+    - {header: "Upcoming Port",   bind: "upcoming:upcomingport", type: enum_from_form, note: "From the form's port list.",
+       required: "Conditional: fill all four Upcoming Port columns or none"}
+    - {header: "Via",             bind: "upcoming:via", type: enum_from_form,
+       required: "Conditional: fill all four Upcoming Port columns or none"}
+    - {header: "ETA",             bind: "upcoming:eta", type: datetime,
+       required: "Conditional: fill all four Upcoming Port columns or none"}
+    - {header: "Distance To Go",  bind: "upcoming:distancetogo", type: decimal, min: 0, unit: nm,
+       required: "Conditional: fill all four Upcoming Port columns or none"}
+
+  # One group per fuel type chosen at generation; the group's header (row 2) is the form's exact
+  # fuel-type name, or "biofuel <name>". Used on the main row (report fuel table) AND on event rows
+  # (that event's fuel table).
+  fuel_group:
+    subcolumns:
+      - {header: "Start (MT)",         field: robstart,     min: 0, required: "when the group has any value"}
+      - {header: "Remaining (MT)",     field: remaining,    min: 0, required: "when the group has any value"}
+      - {header: "Propulsion (MT)",    field: propulsion,   min: 0}
+      - {header: "Manoeuvring (MT)",   field: maneuver,     min: 0}
+      - {header: "Generator (MT)",     field: generator,    min: 0}
+      - {header: "L/D (MT)",           field: loaddischarge, min: 0}
+      - {header: "Deballast (MT)",     field: deballast,    min: 0}
+      - {header: "IGS (MT)",           field: igs,          min: 0}
+      - {header: "Boiler (MT)",        field: boiler,       min: 0}
+      - {header: "Incinerator (MT)",   field: incinerator,  min: 0}
+      - {header: "Cargo Heating (MT)", field: cargoheating, min: 0}
+      - {header: "Tank Cleaning (MT)", field: tankcleaning, min: 0}
+      - {header: "Others (MT)",        field: others,       min: 0}
+      # in some forms' fuel tables only (emitted when the vessel's fuel table has the column)
+      - {header: "Flushing (MT)",      field: flushing,     min: 0}
+      - {header: "Cooling (MT)",       field: cooling,      min: 0}
+      - {header: "Pilot Flame (MT)",   field: pilotflame,   min: 0}
+      - {header: "Hold Cleaning (MT)", field: tankorholdcleaning, min: 0}
+      - {header: "Viscosity (cSt)",    field: viscosity,    min: 0}
+      - {header: "LCV",                field: lcv,          min: 0, note: "Lower calorific value."}
+    derived_by_module:                  # never a column: computed when the form is built (spec 9.3)
+      mainEngineConsumption: "Propulsion + Manoeuvring"
+      auxEngineConsumption: "sum of the other 'used for' columns"
+      consumption: "main + aux"
+    computed_by_form: [lastRemaining, adjustment]
+    in_port_note: >-
+      On Noon In Port and Departure the report-level fuel table (inportbunkerrobdetails) is rolled up by
+      the form from the in-port EVENTS and is read-only. Enter the fuel figures on the event rows; the main
+      row's fuel groups are not used for in-port reports (spec 9.3).
+    row_rule: "Start (MT) and Remaining (MT) are required as a pair: filling one requires the other."
+
+# -----------------------------------------------------------------------------
+#  Bunker sheet (one row per fuel grade per delivery)
+# -----------------------------------------------------------------------------
+bunker:
+  keys:
+    - {header: "IMO Number",    bind: "key:imo",         type: integer, digits: 7, required: always}
+    - {header: "Delivery Date", bind: "field:reporttime", type: datetime, required: always}
+    - {header: "Fuel Grade",    bind: "bunker:fuelType", type: fuel, required: always,
+       note: "The form's exact fuel-type name, or 'biofuel <name>'."}
+    - {header: "Port",          bind: "field:port",      type: port, required: always}
+  columns:
+    - {header: "Voyage No",           field: voyagenumber, type: integer, min: 1}
+    - {header: "Master First Name",   field: firstname, max_length: 100}
+    - {header: "Master Last Name",    field: lastname, max_length: 100}
+    - {header: "Remarks",             field: mainremarks, max_length: 500}
+    - {header: "Supplier",            field: Supplier}
+    - {header: "BDN Qty (MT)",        bind: "bunker:quantitylifted",    type: decimal, min: 0, required: always, unit: MT}
+    - {header: "Ship Qty (MT)",       bind: "info:qty_ship",            type: decimal, min: 0, unit: MT,
+       note: "The vessel's own figure. Not sent; kept for comparison with the BDN."}
+    - {header: "Density (MT/m³)",     bind: "bunker:fueldensity",       type: decimal, min: 0, warn_min: 0.6, warn_max: 1.2, unit: "MT/m³",
+       scale: 1000, note: "Sent to the form in kg/m³ (× 1000)."}
+    - {header: "Viscosity (mm²/s)",   bind: "bunker:fuelviscosity",     type: decimal, min: 0, unit: "mm²/s"}
+    - {header: "Sulphur (%)",         bind: "bunker:fuelsulphurcontent", type: decimal, min: 0, max: 100, warn_max: 5, unit: "%"}
+    - {header: "BDN Number",          bind: "bunker:bdnnumber",         type: text, max_length: 50}
+  # Every other field of the vessel's bunker form (Voyage Number, Master's name, barge and hose
+  # times, Port ETD, ...) gets a generic column.
+
+# -----------------------------------------------------------------------------
+#  Never a template column
+# -----------------------------------------------------------------------------
+exclude:
+  metadata: [imo, vesselName, vesselCode, formIdentifier, reportName, version, refId, clientIds,
+             principalId, isBarge, clientName]
+  computed_by_form:                     # readOnly + set by the form's own JavaScript
+    - averageliquidtemperature
+    - averagevapourtemperature
+    - averagepressure
+    - avgspeedsincelastreport
+    # extended from the form-workflow analysis (cond_rules/computed_fields.md)
+  from_config:                          # vessel config constants (spec 6.2)
+    - fueloilequivalent
+    - modeofoperation
+  replaced_by_module:
+    typeofboiloff: "from 'NBOG (source flag)'"
+    location: "from Form Identifier + Location"
+
+# -----------------------------------------------------------------------------
+#  Option groups offered when generating a template (Vessel Configs page)
+#  A group is offered only when the vessel's form has at least one of its fields.
+#  locked: the form requires the group's fields unconditionally, so it cannot be left out.
+# -----------------------------------------------------------------------------
+groups:
+  twin_me:
+    label: "Twin main engines (ME1 + ME2)"
+    match: ['^mainengine(one|two)', '^me(one|two)', '^averag(e)?(kw|rpm)me(one|two)$', '^metwo', '^mainenginetwo']
+    note: "Untick for a single-engine vessel on a twin-engine form: the ME2 columns are dropped."
+    drops_when_off: ['two', 'metwo']
+  generators:
+    label: "Generators 1–4 (hours, kWh, average kW)"
+    match: ['^generator(one|two|three|four)']
+  shaft_generator:
+    label: "Shaft generator"
+    match: ['^shaftgen']
+  propeller_pitch:
+    label: "Controllable-pitch propeller"
+    match: ['^propellerpitch$']
+  aux_boilers:
+    label: "Auxiliary boilers 1 and 2"
+    match: ['^auxboiler(one|two)hours$', '^boilerhours$']
+  scrubber:
+    label: "Scrubber"
+    sections: ["SCRUBBER"]
+    match: ['^scrubberinoperation$', '^egbexhgastemp']
+  lng_cargo:
+    label: "LNG cargo: tank condition and estimated LNG onboard"
+    sections: ["CARGO TANK CONDITION", "ESTIMATED LNG ONBOARD", "SHIP DETAILS"]
+  lng_units:
+    label: "LNG units: FVU, GCU, sub-cooler, spray cooling, reliquification"
+    sections: ["FORCED VAPORISATION UNIT (FVU)", "GAS COMBUSTION UNIT (GCU)", "SUBCOOLER UNIT",
+               "SPRAY COOLING UNIT", "RELIQUIFICATION UNIT", "RELIQUIFICATION PLANT", "CARGO HANDLING EQUIPMENT"]
+    note: "Each unit's 'in use' column stays; its other columns are needed only when the unit is in use."
+  charterers_orders:
+    label: "Charterers voyage orders"
+    sections: ["CHARTERERS VOYAGE ORDERS"]
+  igs_heating_cleaning:
+    label: "IGS, cargo heating, cooling and tank cleaning"
+    sections: ["IGS / HEATING / CLEANING INFORMATION", "IGS / Heating / Cleaning Information"]
+  water:
+    label: "Distilled water and slops received"
+    sections: ["WATER"]
+  shore_power:
+    label: "Shore-side electricity (at berth)"
+    sections: ["SHORE-SIDE ELECTRICITY (AT BERTH)"]
+  anchorage:
+    label: "Anchored (proceeding to anchor)"
+    sections: ["ANCHORED (PLEASE ENTER IF VESSEL IS PROCEEDING FOR ANCHOR)"]
+  fuel_changeover:
+    label: "Fuel changeover (own sheet)"
+    tables: [fuelchangeoverrob]
+  berthing:
+    label: "Berthing / unberthing details (own sheet, Departure)"
+    tables: [berthingdetails]
+  optional_fields:
+    label: "Optional fields (not required by the form)"
+    note: "On by default. Off gives a template with only the fields the form requires."
+
+# -----------------------------------------------------------------------------
+#  Conditional-required rules (spec D28 + D33: follow the form's own workflow)
+#
+#  NOT listed here: they are read from each vessel's form. Every form embeds `var fieldMaster = [...]`;
+#  per field and per form (reportIndex) it carries isRequired, formula and
+#  visibility = {name: <trigger field>, criteria: "equals", value: <value>}. The form shows the field
+#  only while the trigger has that value, its submit check skips hidden fields, and it deletes hidden
+#  fields' values from the payload. So: required-and-visible = required; hidden = not sent.
+#  Examples (all builds): Location In Port / At Sea, Scrubber In Operation = Yes, STS Operation = Yes,
+#  Vessel Condition = Laden, and on LNG forms FVU / GCU / Sub-Cooler / Spray Cooling / Reliquification
+#  Plant "in use" = Yes, Reliquification Plant Type = Partial / Full, Mode of Operation = Boil Off - Gas Mode.
+#  The table/row rules (events, upcoming ports, fuel pairs, table sheets) are given on the columns above.
+#  Full analysis: docs/fis-template/form-workflow/conditional_required_rules.md
+# -----------------------------------------------------------------------------
+conditions: []   # optional manual overrides, same shape as fieldMaster.visibility; normally empty

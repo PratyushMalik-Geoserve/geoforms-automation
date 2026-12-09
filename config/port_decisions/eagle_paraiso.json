@@ -80,5 +80,24 @@
   "departure": "16-04-2024 04:30",
   "source": "port_review_2026-11-16.csv",
   "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "863952": {
+  "decision": "accept",
+  "port": "STS SANTOS",
+  "distance_nm": "21.7",
+  "reported": "SANTOS STS ZONE (STS)",
+  "arrival": "22-11-2026 11:48",
+  "departure": "23-11-2026 20:00",
+  "source": "port_review_2026-12-03.csv",
+  "decided": "2026-12-03T06:25:53+00:00"
+ },
+ "866772": {
+  "decision": "accept",
+  "port": "PETROBRAS 70 FPSO",
+  "reported": "BRP7O",
+  "arrival": "06-12-2026 10:30",
+  "departure": "06-12-2026 15:30",
+  "source": "port_review_2026-12-08.csv",
+  "decided": "2026-12-08T12:11:30+00:00"
  }
 }

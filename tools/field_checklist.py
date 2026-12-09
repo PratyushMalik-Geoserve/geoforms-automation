@@ -112,7 +112,6 @@ REASON = {
     "egbexhgastempoutdegc": ("N", "no exhaust gas boiler outlet temperature in the source"),
     "fueltempatflowmeter": ("N", "no fuel temperature at the flowmeter in the source"),
     "sterntubelublosttosealtr": ("N", "only a stern-tube oil ROB exists (one vessel, constant 0.5), no loss figure"),
-    "totalbilgewatertankrobcubm": ("N", "bilge is only a filling ratio (%), no volume"),
     "seadirection": ("H", "on hold: WindWaveDir is never filled; could assume the wind direction"),
     "twentyfourhrsotherconstypereasonduration": ("H", "on hold: could be text from FuelConsumptions reasons"),
     "slopswater": ("N", "only a total SlopRob (7 rows, one vessel); no water/oil split"),

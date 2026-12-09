@@ -197,3 +197,22 @@ def test_upcoming_port(monkeypatch):
     # an ETA already in the past is dropped, the rest kept
     late = {**PORT_CALL[-1], "Eta": "2025-05-18 00:00:00+00:00"}
     assert "eta" not in enrich.upcoming_ports(late, None, None)[0]
+
+
+def test_tank_sounding_volume_sums_one_tank_type():
+    ts = [{"Type": "Bilge", "Volume": 2.3}, {"Type": "Bilge", "Volume": 5.5},
+          {"Type": "Bilge", "Volume": None}, {"Type": "Sludge", "Volume": 9.0}]
+    assert t.tank_sounding_volume(ts) == "7.80"
+    assert t.tank_sounding_volume(ts, tank_type="Sludge") == "9.00"
+    assert t.tank_sounding_volume([{"Type": "Bilge", "Volume": None}]) is None
+    assert t.tank_sounding_volume(None) is None
+
+
+def test_bilge_rob_binding_and_window_fill():
+    m = load_mapping("noon_report")
+    fm = m.fields["totalbilgewatertankrobcubm"]
+    assert (fm.table, fm.transform, fm.params.get("tank_type")) == ("eventdata", "tank_sounding_volume", "Bilge")
+    blob = {"TankSoundings": [{"Type": "Bilge", "Volume": 4.0}, {"Type": "Bilge", "Volume": 1.25}]}
+    assert _resolve_value(fm, "decimal", {}, None, 0, blob) == "5.25"
+    assert "totalbilgewatertankrobcubm" in enrich.DEPARTURE_LEVELS
+    assert "totalbilgewatertankrobcubm" in enrich.ARRIVAL_LEVELS

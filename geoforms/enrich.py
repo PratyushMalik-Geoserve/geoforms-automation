@@ -33,12 +33,13 @@ _MIN_OFFSET_MIN, _MAX_OFFSET_MIN = -12 * 60, 14 * 60
 # Departure: LEVEL readings (ROB / tank %) -> the latest value in the window;
 # FLOW figures (produced / consumed / received / running hours) -> the window sum.
 DEPARTURE_LEVELS = ("freshwaterrob", "totalsludgetankrobcubm", "totalsludgetankcontentofmax",
-                    "totalbilgewatertankcontentofmax", "sbeengineatberth")
+                    "totalbilgewatertankrobcubm", "totalbilgewatertankcontentofmax",
+                    "sbeengineatberth")
 DEPARTURE_FLOWS = ("dailyfwproduction", "freshwaterconsumed", "freshwaterreceived",
                    "igsrunninghours", "shoreelectricityrunninghrs")
 # Arrival: the last reading at/before the end of sea passage.
 ARRIVAL_LEVELS = ("heading", "totalsludgetankrobcubm", "totalsludgetankcontentofmax",
-                  "totalbilgewatertankcontentofmax")
+                  "totalbilgewatertankrobcubm", "totalbilgewatertankcontentofmax")
 
 # Engine-performance event accepted when within this of the report's UTC.
 EP_TOLERANCE = timedelta(hours=1)

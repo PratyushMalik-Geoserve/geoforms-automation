@@ -376,6 +376,22 @@ def swell_code(value: Any, **_) -> str | None:
     return str(base + length)
 
 
+@register("tank_sounding_volume")
+def tank_sounding_volume(value: Any, tank_type: str = "Bilge", precision: int | None = 2,
+                         **_) -> str | None:
+    """Event-report TankSoundings -> total volume (m3) of the tanks of one Type
+    ("Bilge", "Sludge", ...): the sum of their Volume. Tanks without a volume are
+    skipped; no sounding of that type with a volume -> None. Summing the Sludge
+    soundings reproduces the flat SludgeRob exactly, which is what makes the sum
+    the tank-group ROB."""
+    if not isinstance(value, (list, tuple)):
+        return None
+    vols = [_to_float(t.get("Volume")) for t in value
+            if isinstance(t, dict) and str(t.get("Type", "")).lower() == tank_type.lower()]
+    vols = [v for v in vols if v is not None and v >= 0]
+    return _fmt_number(sum(vols), precision) if vols else None
+
+
 # --------------------------------------------------------------------------- #
 # Latitude / Longitude:  decimal degrees -> DD MM' SS" H  (the form's format)
 # --------------------------------------------------------------------------- #

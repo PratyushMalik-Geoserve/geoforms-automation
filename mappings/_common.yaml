@@ -181,6 +181,13 @@ fields:
     precision: 0
     note: "A/E lube oil, m3 -> litres (x1000)."
   totalsludgetankrobcubm:   {source: SludgeRob, note: "m3."}
+  totalbilgewatertankrobcubm:
+    source: TankSoundings
+    table: eventdata
+    transform: tank_sounding_volume
+    tank_type: Bilge
+    precision: 2
+    note: "m3: sum of the event's Bilge tank soundings (the same sum over the Sludge soundings equals SludgeRob). Arrival/departure take it from their window like sludge."
   aeseaload:
     source: EngineOperations
     table: eventdata

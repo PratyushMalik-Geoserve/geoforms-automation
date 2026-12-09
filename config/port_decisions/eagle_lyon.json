@@ -26,5 +26,15 @@
   "departure": "19-05-2023 05:56",
   "source": "port_review_2026-11-16.csv",
   "decided": "2026-11-16T17:39:57+00:00"
+ },
+ "bunker:2026-11-27 21:30:00+00:00": {
+  "decision": "accept",
+  "port": "GALVESTON BAY ENTRANCE",
+  "distance_nm": "12.6",
+  "reported": "GALVESTON BAY ANCHORAGE",
+  "arrival": "27-11-2026 21:30",
+  "departure": "27-11-2026 21:30",
+  "source": "port_review_2026-12-03.csv",
+  "decided": "2026-12-03T06:25:53+00:00"
  }
 }
